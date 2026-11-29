@@ -283,11 +283,27 @@ func (c *Client) Get(ctx context.Context, id string) (Capture, error) {
 	return out, err
 }
 func (c *Client) List(ctx context.Context, o ListOptions) (ListResult, error) {
+	return c.list(ctx, o, "")
+}
+
+// ListValidators requests an opt-in compact capture listing for revalidation.
+// Each capture retains its ID, URL, status, type, complete settings and route
+// evidence, plus body digest and size. Other capture metadata may be omitted;
+// callers needing a full capture must use List or Get. Older stores ignore the
+// view parameter and return the full capture envelope, which remains valid.
+func (c *Client) ListValidators(ctx context.Context, o ListOptions) (ListResult, error) {
+	return c.list(ctx, o, "validator-v1")
+}
+
+func (c *Client) list(ctx context.Context, o ListOptions, view string) (ListResult, error) {
 	var out ListResult
 	if o.Limit < 0 || o.Limit > 100 || o.Offset < 0 {
 		return out, errors.New("capturestore: invalid list pagination")
 	}
 	q := url.Values{}
+	if view != "" {
+		q.Set("view", view)
+	}
 	for k, v := range map[string]string{"namespace": o.Namespace, "domain": o.Domain, "provider": o.Provider, "account": o.Account, "pool": o.Pool, "class": o.Class, "source_service": o.SourceService, "status": o.Status} {
 		if v != "" {
 			q.Set(k, v)

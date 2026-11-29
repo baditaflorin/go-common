@@ -256,6 +256,30 @@ func TestReadEndpointsAndBoundedListFilters(t *testing.T) {
 		t.Fatal("accepted list limit above 100")
 	}
 }
+
+func TestListValidatorsRequestsScopedViewAndAcceptsFullOlderResponse(t *testing.T) {
+	var views []string
+	c, s := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/captures" || r.URL.Query().Get("namespace") != "ns" || r.URL.Query().Get("domain") != "example.test" || r.URL.Query().Get("source_service") != "crawl-benchmark" || r.URL.Query().Get("limit") != "100" {
+			t.Errorf("unexpected list query %s", r.URL.String())
+		}
+		views = append(views, r.URL.Query().Get("view"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"captures":[{"id":"cap_1","namespace":"ns","settings":{"etag":"\"tag\""},"source_version":"old-full-envelope"}],"total":1,"limit":100,"offset":0}`)
+	}))
+	defer s.Close()
+	opts := ListOptions{Namespace: "ns", Domain: "example.test", SourceService: "crawl-benchmark", Limit: 100}
+	compact, err := c.ListValidators(context.Background(), opts)
+	if err != nil || len(compact.Captures) != 1 || compact.Captures[0].Settings["etag"] != `"tag"` || compact.Captures[0].SourceVersion != "old-full-envelope" {
+		t.Fatalf("older store response was not accepted: %+v %v", compact, err)
+	}
+	if _, err := c.List(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 2 || views[0] != "validator-v1" || views[1] != "" {
+		t.Fatalf("view leaked into ordinary list: %q", views)
+	}
+}
 func TestLargeListFitsBoundedResponseLimit(t *testing.T) {
 	row := "{\"id\":\"cap\",\"padding\":\"" + strings.Repeat("x", 12000) + "\"}"
 	rows := make([]string, 100)
