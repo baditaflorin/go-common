@@ -109,8 +109,9 @@ func TestPreflightWireLimits(t *testing.T) {
 func TestLargeBatchRetainsIndependentExactBodies(t *testing.T) {
 	docs := make([]Document, MaxParts)
 	for i := range docs {
-		docs[i] = Document{Header: textproto.MIMEHeader{"X-Source-URL": {"https://example.test/" + strings.Repeat("x", i)}},
-			Body: bytes.Repeat([]byte{byte(i), 0, '\r', '\n', 0xff}, (i+1)*8192)}
+		header := make(textproto.MIMEHeader)
+		header.Set("X-Source-URL", "https://example.test/"+strings.Repeat("x", i))
+		docs[i] = Document{Header: header, Body: bytes.Repeat([]byte{byte(i), 0, '\r', '\n', 0xff}, (i+1)*8192)}
 	}
 	format, payload, err := Encode(docs)
 	if err != nil {
