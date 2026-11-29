@@ -3,6 +3,7 @@ package pagebatch
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -102,5 +103,55 @@ func TestPreflightWireLimits(t *testing.T) {
 		if _, _, err := Encode(docs); !errors.Is(err, ErrInvalidDocument) {
 			t.Fatalf("invalid data error: %v", err)
 		}
+	}
+}
+
+func TestLargeBatchRetainsIndependentExactBodies(t *testing.T) {
+	docs := make([]Document, MaxParts)
+	for i := range docs {
+		docs[i] = Document{Header: textproto.MIMEHeader{"X-Source-URL": {"https://example.test/" + strings.Repeat("x", i)}},
+			Body: bytes.Repeat([]byte{byte(i), 0, '\r', '\n', 0xff}, (i+1)*8192)}
+	}
+	format, payload, err := Encode(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, params, err := mime.ParseMediaType(format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := multipart.NewReader(bytes.NewReader(payload), params["boundary"])
+	for i, want := range docs {
+		part, err := r.NextRawPart()
+		if err != nil {
+			t.Fatalf("part %d: %v", i, err)
+		}
+		body, err := io.ReadAll(part)
+		if err != nil || !bytes.Equal(body, want.Body) || part.Header.Get("X-Source-URL") != want.Header.Get("X-Source-URL") {
+			t.Fatalf("part %d did not preserve its exact source bytes and header", i)
+		}
+	}
+	if _, err := r.NextRawPart(); err != io.EOF {
+		t.Fatal("unexpected extra part")
+	}
+}
+
+func BenchmarkEncodePageBatch(b *testing.B) {
+	for _, pageBytes := range []int{1024, 64 << 10, 512 << 10} {
+		b.Run(fmt.Sprintf("page_%d", pageBytes), func(b *testing.B) {
+			docs := make([]Document, MaxParts)
+			for i := range docs {
+				docs[i] = Document{Header: textproto.MIMEHeader{"Content-Type": {"text/html; charset=utf-8"}, "X-Source-URL": {"https://example.test/page"}},
+					Body: bytes.Repeat([]byte{byte(i), 'a', '<', '>'}, pageBytes/4)}
+			}
+			b.SetBytes(int64(pageBytes * len(docs)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				if _, _, err := Encode(docs); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
