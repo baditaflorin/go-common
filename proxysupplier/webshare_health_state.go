@@ -67,8 +67,9 @@ func (h *webshareNetworkHealth) exportState(now time.Time) WebshareHealthState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for asn, ah := range h.asns {
+		ah.decayQuarantine(nowNano)
 		a := WebshareASNHealthState{
-			ASN: asn, Name: ah.name, Window: ah.windowString(),
+			ASN: asn, Name: ah.name, Window: ah.windowStringAt(nowNano),
 			Quarantined: ah.quarantined, ConsecutiveTrips: ah.consecutiveTrips,
 			TripsTotal: ah.tripsTotal, OKTotal: ah.okTotal, FailTotal: ah.failTotal,
 		}
@@ -85,8 +86,13 @@ func (h *webshareNetworkHealth) exportState(now time.Time) WebshareHealthState {
 	return st
 }
 
-// windowString renders the outcome ring buffer oldest first.
+// windowString renders the outcome ring buffer oldest first without TTL filtering.
 func (a *asnHealth) windowString() string {
+	return a.windowStringAt(0)
+}
+
+// windowStringAt renders the fresh outcome ring buffer oldest first at nowNano.
+func (a *asnHealth) windowStringAt(nowNano int64) string {
 	if a.count == 0 || len(a.outcomes) == 0 {
 		return ""
 	}
@@ -96,7 +102,11 @@ func (a *asnHealth) windowString() string {
 		start = a.pos
 	}
 	for i := 0; i < a.count; i++ {
-		if a.outcomes[(start+i)%len(a.outcomes)] {
+		idx := (start + i) % len(a.outcomes)
+		if !a.outcomeFresh(idx, nowNano) {
+			continue
+		}
+		if a.outcomes[idx] {
 			b.WriteByte('1')
 		} else {
 			b.WriteByte('0')
@@ -126,9 +136,14 @@ func (h *webshareNetworkHealth) restoreState(st WebshareHealthState, now time.Ti
 		if a.Quarantined && !a.CooldownUntil.IsZero() {
 			ah.cooldownUntil = a.CooldownUntil.UnixNano()
 		}
-		for _, c := range a.Window {
-			ah.recordOutcome(c == '1')
+		savedNano := nowNano
+		if !st.SavedAt.IsZero() {
+			savedNano = st.SavedAt.UnixNano()
 		}
+		for _, c := range a.Window {
+			ah.recordOutcome(c == '1', savedNano)
+		}
+		ah.decayQuarantine(nowNano)
 		h.asns[a.ASN] = ah
 		asns++
 	}
