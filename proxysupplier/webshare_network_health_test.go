@@ -176,3 +176,42 @@ func TestWebshareMulti_SelectExcludingASNs(t *testing.T) {
 		}
 	}
 }
+
+func TestWebshareNetworkHealth_TimeBasedDecay(t *testing.T) {
+	origTTL := webshareASNOutcomeTTL
+	webshareASNOutcomeTTL = 10 * time.Minute
+	t.Cleanup(func() { webshareASNOutcomeTTL = origTTL })
+
+	h := newWebshareNetworkHealth()
+	t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	// Drive AS100 into degraded (10 samples, 50% fail).
+	for i := 0; i < 10; i++ {
+		h.Record(100, "Alpha", "10.1.1.0/24", "10.1.1.1:80", i%2 == 0, t0.Add(time.Duration(i)*time.Second))
+	}
+	// Drive AS200 into quarantine (20 failures).
+	for i := 0; i < 20; i++ {
+		h.Record(200, "Beta", "10.2.1.0/24", "10.2.1.1:80", false, t0.Add(time.Duration(i)*time.Second))
+	}
+
+	snapBefore := h.Snapshot([]*webshareDirectEntry{
+		{asnNumber: 100, asnName: "Alpha", subnet24: "10.1.1.0/24"},
+		{asnNumber: 200, asnName: "Beta", subnet24: "10.2.1.0/24"},
+	}, t0.Add(30*time.Second))
+	if snapBefore.DegradedASNs != 1 || snapBefore.QuarantinedASNs != 1 {
+		t.Fatalf("before decay: degraded=%d quarantined=%d, want 1/1", snapBefore.DegradedASNs, snapBefore.QuarantinedASNs)
+	}
+
+	// After TTL + cooldown elapse with no traffic, both decay back to healthy.
+	later := t0.Add(20 * time.Minute)
+	snapAfter := h.Snapshot([]*webshareDirectEntry{
+		{asnNumber: 100, asnName: "Alpha", subnet24: "10.1.1.0/24"},
+		{asnNumber: 200, asnName: "Beta", subnet24: "10.2.1.0/24"},
+	}, later)
+	if snapAfter.HealthyASNs != 2 || snapAfter.DegradedASNs != 0 || snapAfter.QuarantinedASNs != 0 {
+		t.Fatalf("after decay: healthy=%d degraded=%d quarantined=%d, want 2/0/0", snapAfter.HealthyASNs, snapAfter.DegradedASNs, snapAfter.QuarantinedASNs)
+	}
+	if h.IsQuarantinedOrSubnetCooled(200, "", later.UnixNano()) {
+		t.Fatalf("expected AS200 quarantine to decay after TTL")
+	}
+}

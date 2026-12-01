@@ -15,6 +15,7 @@ var (
 	webshareSubnetCooldown         = 5 * time.Minute
 
 	webshareASNWindowSize         = 40
+	webshareASNOutcomeTTL         = 2 * time.Hour
 	webshareASNDegradedMinSamples = 10
 	webshareASNMinSamples         = 20
 	webshareASNDegradedRatio      = 0.25
@@ -104,7 +105,8 @@ func (sh *subnetHealth) idle(nowNano int64) bool {
 
 type asnHealth struct {
 	name             string
-	outcomes         []bool // ring buffer: true=ok, false=fail
+	outcomes         []bool  // ring buffer: true=ok, false=fail
+	outcomeTimes     []int64 // parallel unix-nano timestamps for time-based decay
 	pos              int
 	count            int
 	okTotal          uint64
@@ -121,34 +123,65 @@ type asnHealth struct {
 	admitted uint64
 }
 
-func (a *asnHealth) recordOutcome(ok bool) {
+func (a *asnHealth) recordOutcome(ok bool, nowNano int64) {
 	win := webshareASNWindowSize
 	if win <= 0 {
 		win = 40
 	}
-	if len(a.outcomes) != win {
+	if len(a.outcomes) != win || len(a.outcomeTimes) != win {
 		a.outcomes = make([]bool, win)
+		a.outcomeTimes = make([]int64, win)
 		a.pos = 0
 		a.count = 0
 	}
 	a.outcomes[a.pos] = ok
+	a.outcomeTimes[a.pos] = nowNano
 	a.pos = (a.pos + 1) % win
 	if a.count < win {
 		a.count++
 	}
 }
 
-func (a *asnHealth) failureStats() (samples int, ratio float64) {
+func (a *asnHealth) outcomeFresh(idx int, nowNano int64) bool {
+	if webshareASNOutcomeTTL <= 0 || nowNano <= 0 || idx >= len(a.outcomeTimes) || a.outcomeTimes[idx] <= 0 {
+		return true
+	}
+	return nowNano-a.outcomeTimes[idx] <= webshareASNOutcomeTTL.Nanoseconds()
+}
+
+func (a *asnHealth) failureStats(nowNano int64) (samples int, ratio float64) {
 	if a.count == 0 {
 		return 0, 0
 	}
 	fails := 0
 	for i := 0; i < a.count; i++ {
+		if !a.outcomeFresh(i, nowNano) {
+			continue
+		}
+		samples++
 		if !a.outcomes[i] {
 			fails++
 		}
 	}
-	return a.count, float64(fails) / float64(a.count)
+	if samples == 0 {
+		return 0, 0
+	}
+	return samples, float64(fails) / float64(samples)
+}
+
+func (a *asnHealth) decayQuarantine(nowNano int64) {
+	if !a.quarantined || webshareASNOutcomeTTL <= 0 || nowNano <= 0 || a.cooldownUntil <= 0 {
+		return
+	}
+	if nowNano-a.cooldownUntil >= webshareASNOutcomeTTL.Nanoseconds() {
+		a.quarantined = false
+		a.cooldownUntil = 0
+		a.lastProbeNano = 0
+		a.probeSuccesses = 0
+		a.probeFailures = 0
+		a.consecutiveTrips = 0
+		a.resetWindow()
+	}
 }
 
 func (a *asnHealth) resetWindow() {
@@ -157,7 +190,8 @@ func (a *asnHealth) resetWindow() {
 }
 
 func (a *asnHealth) stateString(nowNano int64) (state string, ratio float64, samples int, cooldownSec int) {
-	samples, ratio = a.failureStats()
+	a.decayQuarantine(nowNano)
+	samples, ratio = a.failureStats(nowNano)
 	if a.quarantined {
 		rem := int((a.cooldownUntil - nowNano) / int64(time.Second))
 		if rem < 0 {
@@ -296,6 +330,7 @@ func (h *webshareNetworkHealth) recordASNLocked(asnNumber int, asnName string, o
 		ah.failTotal++
 	}
 
+	ah.decayQuarantine(nowNano)
 	if ah.quarantined {
 		if nowNano < ah.cooldownUntil {
 			return
@@ -310,7 +345,7 @@ func (h *webshareNetworkHealth) recordASNLocked(asnNumber int, asnName string, o
 				ah.probeFailures = 0
 				ah.consecutiveTrips = 0
 				ah.resetWindow()
-				ah.recordOutcome(true)
+				ah.recordOutcome(true, nowNano)
 			}
 		} else {
 			ah.probeSuccesses = 0
@@ -322,8 +357,8 @@ func (h *webshareNetworkHealth) recordASNLocked(asnNumber int, asnName string, o
 		return
 	}
 
-	ah.recordOutcome(ok)
-	samples, ratio := ah.failureStats()
+	ah.recordOutcome(ok, nowNano)
+	samples, ratio := ah.failureStats(nowNano)
 	if !ok && samples >= webshareASNMinSamples && ratio >= webshareASNQuarantineRatio {
 		ah.tripLocked(nowNano)
 	}
@@ -375,6 +410,7 @@ func (h *webshareNetworkHealth) Allows(asnNumber int, subnet24 string, nowNano i
 	if !ok {
 		return true
 	}
+	ah.decayQuarantine(nowNano)
 	if ah.quarantined {
 		if nowNano < ah.cooldownUntil {
 			return false
@@ -385,7 +421,7 @@ func (h *webshareNetworkHealth) Allows(asnNumber int, subnet24 string, nowNano i
 		ah.lastProbeNano = nowNano
 		return true
 	}
-	samples, ratio := ah.failureStats()
+	samples, ratio := ah.failureStats(nowNano)
 	if samples >= webshareASNDegradedMinSamples {
 		every := uint64(0)
 		if ratio >= webshareASNSevereRatio {
@@ -422,8 +458,11 @@ func (h *webshareNetworkHealth) IsQuarantinedOrSubnetCooled(asnNumber int, subne
 		}
 	}
 	if asnNumber > 0 {
-		if ah, ok := h.asns[asnNumber]; ok && ah.quarantined {
-			return true
+		if ah, ok := h.asns[asnNumber]; ok {
+			ah.decayQuarantine(nowNano)
+			if ah.quarantined {
+				return true
+			}
 		}
 	}
 	return false
