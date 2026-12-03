@@ -158,8 +158,8 @@ func TestNewClient_DefaultsAndEnv(t *testing.T) {
 	t.Setenv(EnvAPIKey, "secret")
 	t.Setenv(EnvAPIKeyFile, "")
 	c := NewClient()
-	if c.cacheURL != "https://override.example/" {
-		t.Errorf("cacheURL: got %q want env override", c.cacheURL)
+	if c.cacheURL != "https://override.example" {
+		t.Errorf("cacheURL: got %q want env override, trailing slash trimmed", c.cacheURL)
 	}
 	if c.apiKey != "secret" {
 		t.Errorf("apiKey: got %q want env value", c.apiKey)
@@ -424,7 +424,7 @@ func TestGet_CacheReturns4xx_WithFetchCacheHeader_PassesThrough(t *testing.T) {
 func TestNewClient_OptionsBeatEnv(t *testing.T) {
 	t.Setenv(EnvCacheURL, "https://env.example/")
 	c := NewClient(WithCacheURL("https://opt.example/"))
-	if c.cacheURL != "https://opt.example/" {
+	if c.cacheURL != "https://opt.example" {
 		t.Fatalf("option should beat env: got %q", c.cacheURL)
 	}
 }
