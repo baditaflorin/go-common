@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -116,6 +117,43 @@ func WithIdentity(src IdentitySource, audience string) Option {
 	}
 }
 
+// AttachIdentity adds the process-wide JWT-SVID (SetDefaultIdentity, which
+// server.New installs when FLEET_FETCH_CACHE_SPIFFE=dual) to req, a request to
+// the fetch cache that the caller builds and sends with its own HTTP client
+// because Client cannot make it (go-site-capsule's pinned proxy-pool route
+// sends proxy_pool, which Client has no option for). It uses the same cached
+// token as every Client in the process, so it costs no Workload API call per
+// request and blocks for at most identityFetchTimeout when a token is due.
+//
+// DUAL MODE, as for Client: it only adds X-Spiffe-Jwt and never touches the API
+// key, which the caller still sets. Call it only for a request addressed to the
+// fetch cache: the token's audience is the cache, and a host that saw it could
+// present it there until it expires (Client likewise never sends it on the
+// direct-to-origin fallback). For the same reason, send req with a client that
+// does not follow redirects (CheckRedirect returning http.ErrUseLastResponse):
+// net/http carries custom headers, this one and the API key, to the new host.
+//
+// It returns what it did, with the values of Event.Identity: IdentitySPIFFE (the
+// header is set), IdentityUnavailable (the path is on but no token could be had,
+// for instance because req's context has already ended; any X-Spiffe-Jwt already
+// on req is removed, and the request goes on its key), or "" (no default
+// identity is installed; req is left as it is).
+func AttachIdentity(req *http.Request) string {
+	id := defaultIdentity.Load()
+	if id == nil || req == nil {
+		return ""
+	}
+	if req.Header == nil {
+		req.Header = make(http.Header)
+	}
+	if tok := id.jwt(req.Context()); tok != "" {
+		req.Header.Set(SPIFFEJWTHeader, tok)
+		return IdentitySPIFFE
+	}
+	req.Header.Del(SPIFFEJWTHeader)
+	return IdentityUnavailable
+}
+
 func newIdentity(src IdentitySource, audience string) *identity {
 	audience = strings.TrimSpace(audience)
 	if audience == "" {
@@ -144,21 +182,32 @@ func (i *identity) jwt(ctx context.Context) string {
 	if i.token != "" && i.exp.Sub(now) > identityMinLife {
 		return i.token
 	}
-	if now.Before(i.failUntil) {
-		// A token that is nearly out of life is still better than none, until it is not.
+	// A token that is nearly out of life is still better than none, until it is not.
+	stillUsable := func() string {
 		if i.token != "" && i.exp.Sub(now) > 10*time.Second {
 			return i.token
 		}
 		return ""
 	}
-	fctx, cancel := context.WithTimeout(ctx, identityFetchTimeout)
+	if now.Before(i.failUntil) || ctx.Err() != nil {
+		// A caller that is already gone asks nothing of the Workload API, so it
+		// cannot start the backoff below for every other request in the process.
+		return stillUsable()
+	}
+	// The token serves the whole process, so the fetch has its own budget and
+	// not the caller's: a caller with little time left still caches a token
+	// for the others, and a failure below is always the source's own (its
+	// error, an unusable token, or identityFetchTimeout), never the caller's
+	// deadline. The cost: a caller whose deadline passes meanwhile returns up to
+	// identityFetchTimeout late, at most once per identityRetryAfter.
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), identityFetchTimeout)
 	defer cancel()
 	tok, err := i.src.Token(fctx, i.audience)
 	exp, ok := jwtExpiry(tok)
 	if err != nil || tok == "" || !ok || !exp.After(now.Add(10*time.Second)) {
 		i.failUntil = now.Add(identityRetryAfter)
-		if i.token != "" && i.exp.Sub(now) > 10*time.Second {
-			return i.token
+		if t := stillUsable(); t != "" {
+			return t
 		}
 		i.token, i.exp = "", time.Time{}
 		return ""

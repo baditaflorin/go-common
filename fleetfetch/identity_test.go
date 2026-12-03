@@ -229,3 +229,141 @@ func TestIdentityNotSentToOriginOnFallback(t *testing.T) {
 		t.Fatalf("origin saw X-Spiffe-Jwt %q", got)
 	}
 }
+
+// A request built outside Client (a pinned proxy-pool route) gets the process
+// default token, from the same cache, and nothing else of Client's.
+func TestAttachIdentity(t *testing.T) {
+	defer SetDefaultIdentity(nil, "")
+	newReq := func() *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "http://cache.invalid/fetch?url=x&proxy_pool=p", nil)
+		req.Header.Set(header.APIKey, "k1234567890")
+		return req
+	}
+
+	SetDefaultIdentity(nil, "")
+	req := newReq()
+	if got := AttachIdentity(req); got != "" {
+		t.Fatalf("no default identity: outcome %q, want empty", got)
+	}
+	if req.Header.Get(SPIFFEJWTHeader) != "" || req.Header.Get(header.APIKey) != "k1234567890" {
+		t.Fatalf("no default identity: request changed: %v", req.Header)
+	}
+	if got := AttachIdentity(nil); got != "" {
+		t.Fatalf("nil request: outcome %q", got)
+	}
+
+	src := &fakeIdentity{life: 5 * time.Minute}
+	SetDefaultIdentity(src, "")
+	first, second := newReq(), newReq()
+	first.Header.Set(SPIFFEJWTHeader, "left-over")
+	if got := AttachIdentity(first); got != IdentitySPIFFE {
+		t.Fatalf("outcome %q, want %q", got, IdentitySPIFFE)
+	}
+	if got := AttachIdentity(second); got != IdentitySPIFFE {
+		t.Fatalf("second outcome %q, want %q", got, IdentitySPIFFE)
+	}
+	if tok := first.Header.Get(SPIFFEJWTHeader); tok == "" || tok != second.Header.Get(SPIFFEJWTHeader) {
+		t.Fatalf("tokens %q / %q: want the same cached token on both", tok, second.Header.Get(SPIFFEJWTHeader))
+	}
+	if v := first.Header.Values(SPIFFEJWTHeader); len(v) != 1 || v[0] == "left-over" {
+		t.Fatalf("header values %q: want the token alone, replacing what was there", v)
+	}
+	if got := AttachIdentity(&http.Request{}); got != IdentitySPIFFE { // no Header map: must not panic
+		t.Fatalf("request without a header map: outcome %q", got)
+	}
+	if first.Header.Get(header.APIKey) != "k1234567890" {
+		t.Fatal("the API key must stay next to the JWT-SVID")
+	}
+	if src.calls != 1 || src.aud != DefaultSPIFFEAudience { // the header-less request above reused the cached token too
+		t.Fatalf("source asked %d times for audience %q, want once for %q", src.calls, src.aud, DefaultSPIFFEAudience)
+	}
+
+	SetDefaultIdentity(&fakeIdentity{err: errors.New("workload api down")}, "")
+	stale := newReq()
+	stale.Header.Set(SPIFFEJWTHeader, "left-over")
+	if got := AttachIdentity(stale); got != IdentityUnavailable {
+		t.Fatalf("source down: outcome %q, want %q", got, IdentityUnavailable)
+	}
+	if stale.Header.Get(SPIFFEJWTHeader) != "" || stale.Header.Get(header.APIKey) != "k1234567890" {
+		t.Fatalf("source down: want no JWT and the key kept, got %v", stale.Header)
+	}
+}
+
+// ctxIdentity behaves like the Workload API client: it honours its context, and can be made slow or hang until it ends.
+type ctxIdentity struct {
+	calls atomic.Int64
+	hang  atomic.Bool
+	delay atomic.Int64 // nanoseconds before it answers
+}
+
+func (s *ctxIdentity) Token(ctx context.Context, _ string) (string, error) {
+	s.calls.Add(1)
+	if s.hang.Load() {
+		<-ctx.Done()
+	}
+	if d := time.Duration(s.delay.Load()); d > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(d):
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return fakeJWT(time.Now().Add(5*time.Minute), 1), nil
+}
+
+// The token serves the whole process, so a caller's own context neither starts nor prevents the backoff: an ended caller
+// asks nothing (and still gets a cached token), a caller with little time left still caches a token for the others, and
+// a hanging source backs off whatever the caller's deadline.
+func TestIdentityFetchIsNotTheCallers(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// An ended caller: no source call, no token while none is cached, no backoff for the next caller.
+	src := &ctxIdentity{}
+	id := newIdentity(src, "")
+	if tok := id.jwt(gone); tok != "" || src.calls.Load() != 0 {
+		t.Fatalf("ended caller: token %q, %d source calls; want none and none", tok, src.calls.Load())
+	}
+	live := id.jwt(context.Background())
+	if live == "" {
+		t.Fatal("after an ended caller, a live caller got no token: the ended one started the backoff")
+	}
+	// ...and with a token cached, the ended caller gets it, still without asking.
+	if tok := id.jwt(gone); tok != live || src.calls.Load() != 1 {
+		t.Fatalf("ended caller with a cached token: got %q, %d source calls; want the cached token and 1 call", tok, src.calls.Load())
+	}
+	if req := httptest.NewRequest(http.MethodGet, "http://cache.invalid/fetch", nil).WithContext(gone); func() string {
+		defer SetDefaultIdentity(nil, "")
+		SetDefaultIdentity(&ctxIdentity{}, "")
+		return AttachIdentity(req)
+	}() != IdentityUnavailable {
+		t.Fatal("AttachIdentity on a request whose context ended (nothing cached): want unavailable")
+	}
+
+	// A caller with 20 ms left and a source that answers in 40 ms: the token is still fetched and cached for the next caller.
+	slow := &ctxIdentity{}
+	slow.delay.Store(int64(40 * time.Millisecond))
+	sid := newIdentity(slow, "")
+	short, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort()
+	sid.jwt(short)
+	if tok := sid.jwt(context.Background()); tok == "" || slow.calls.Load() != 1 {
+		t.Fatalf("after a short-deadline caller: token %q, %d source calls; want the token it fetched, cached (1 call)", tok, slow.calls.Load())
+	}
+
+	// A hanging source, asked by a caller with 20 ms left: identityFetchTimeout, then the backoff (no second call).
+	hung := &ctxIdentity{}
+	hung.hang.Store(true)
+	hid := newIdentity(hung, "")
+	short2, cancelShort2 := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort2()
+	if tok := hid.jwt(short2); tok != "" {
+		t.Fatal("a hanging source gave a token")
+	}
+	hung.hang.Store(false)
+	if tok := hid.jwt(context.Background()); tok != "" || hung.calls.Load() != 1 {
+		t.Fatalf("after the source timed out: token %q, %d calls; want the backoff (no token, no second call)", tok, hung.calls.Load())
+	}
+}
