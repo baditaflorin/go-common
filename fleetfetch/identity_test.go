@@ -289,10 +289,11 @@ func TestAttachIdentity(t *testing.T) {
 	}
 }
 
-// ctxIdentity behaves like the Workload API client: it honours its context, and can be made to hang until it ends.
+// ctxIdentity behaves like the Workload API client: it honours its context, and can be made slow or hang until it ends.
 type ctxIdentity struct {
 	calls atomic.Int64
 	hang  atomic.Bool
+	delay atomic.Int64 // nanoseconds before it answers
 }
 
 func (s *ctxIdentity) Token(ctx context.Context, _ string) (string, error) {
@@ -300,54 +301,69 @@ func (s *ctxIdentity) Token(ctx context.Context, _ string) (string, error) {
 	if s.hang.Load() {
 		<-ctx.Done()
 	}
+	if d := time.Duration(s.delay.Load()); d > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(d):
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	return fakeJWT(time.Now().Add(5*time.Minute), 1), nil
 }
 
-// One caller whose context has ended (before or during the fetch) gets no token, but does not switch the identity off
-// for the next 20 s for every other request in the process; the source's own timeout still does.
-func TestIdentityEndedCallerDoesNotBackOff(t *testing.T) {
-	src := &ctxIdentity{}
-	id := newIdentity(src, "")
-
+// The token serves the whole process, so a caller's own context neither starts nor prevents the backoff: an ended caller
+// asks nothing (and still gets a cached token), a caller with little time left still caches a token for the others, and
+// a hanging source backs off whatever the caller's deadline.
+func TestIdentityFetchIsNotTheCallers(t *testing.T) {
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	if tok := id.jwt(gone); tok != "" {
-		t.Fatal("a cancelled caller got a token")
-	}
-	if src.calls.Load() != 0 {
-		t.Fatalf("a cancelled caller asked the source (%d calls)", src.calls.Load())
-	}
 
-	src.hang.Store(true)
-	short, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond) // ends mid-fetch, before identityFetchTimeout
-	defer cancelShort()
-	if tok := id.jwt(short); tok != "" {
-		t.Fatal("a caller whose deadline passed mid-fetch got a token")
+	// An ended caller: no source call, no token while none is cached, no backoff for the next caller.
+	src := &ctxIdentity{}
+	id := newIdentity(src, "")
+	if tok := id.jwt(gone); tok != "" || src.calls.Load() != 0 {
+		t.Fatalf("ended caller: token %q, %d source calls; want none and none", tok, src.calls.Load())
 	}
-
-	src.hang.Store(false)
-	if tok := id.jwt(context.Background()); tok == "" {
-		t.Fatal("after callers that ended, a live caller got no token: their ends started the backoff")
+	live := id.jwt(context.Background())
+	if live == "" {
+		t.Fatal("after an ended caller, a live caller got no token: the ended one started the backoff")
+	}
+	// ...and with a token cached, the ended caller gets it, still without asking.
+	if tok := id.jwt(gone); tok != live || src.calls.Load() != 1 {
+		t.Fatalf("ended caller with a cached token: got %q, %d source calls; want the cached token and 1 call", tok, src.calls.Load())
 	}
 	if req := httptest.NewRequest(http.MethodGet, "http://cache.invalid/fetch", nil).WithContext(gone); func() string {
 		defer SetDefaultIdentity(nil, "")
 		SetDefaultIdentity(&ctxIdentity{}, "")
 		return AttachIdentity(req)
 	}() != IdentityUnavailable {
-		t.Fatal("AttachIdentity on a request whose context ended: want unavailable")
+		t.Fatal("AttachIdentity on a request whose context ended (nothing cached): want unavailable")
 	}
 
+	// A caller with 20 ms left and a source that answers in 40 ms: the token is still fetched and cached for the next caller.
 	slow := &ctxIdentity{}
-	slow.hang.Store(true)
+	slow.delay.Store(int64(40 * time.Millisecond))
 	sid := newIdentity(slow, "")
-	if tok := sid.jwt(context.Background()); tok != "" { // the source's own identityFetchTimeout
+	short, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort()
+	sid.jwt(short)
+	if tok := sid.jwt(context.Background()); tok == "" || slow.calls.Load() != 1 {
+		t.Fatalf("after a short-deadline caller: token %q, %d source calls; want the token it fetched, cached (1 call)", tok, slow.calls.Load())
+	}
+
+	// A hanging source, asked by a caller with 20 ms left: identityFetchTimeout, then the backoff (no second call).
+	hung := &ctxIdentity{}
+	hung.hang.Store(true)
+	hid := newIdentity(hung, "")
+	short2, cancelShort2 := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort2()
+	if tok := hid.jwt(short2); tok != "" {
 		t.Fatal("a hanging source gave a token")
 	}
-	slow.hang.Store(false)
-	if tok := sid.jwt(context.Background()); tok != "" || slow.calls.Load() != 1 {
-		t.Fatalf("after the source timed out: token %q, %d calls; want the backoff (no token, no second call)", tok, slow.calls.Load())
+	hung.hang.Store(false)
+	if tok := hid.jwt(context.Background()); tok != "" || hung.calls.Load() != 1 {
+		t.Fatalf("after the source timed out: token %q, %d calls; want the backoff (no token, no second call)", tok, hung.calls.Load())
 	}
 }

@@ -8,7 +8,11 @@
 
 ### Fixed
 
-- A fetch-cache call whose context had already ended, or ended while its JWT-SVID was being fetched, started the 20 s identity backoff for the whole process. Every `Client` (and now `AttachIdentity`) then sent the key alone until it expired. Such a caller now gets no token and leaves the backoff alone. The Workload API is not asked at all when the context has already ended. The source's own failures (an error, an unusable token, the 250 ms fetch timeout) still back off. `TestIdentityEndedCallerDoesNotBackOff` covers this. An independent review of this change found it with a probe through `Client`.
+- The JWT-SVID fetch ran on the caller's context. When that context had already ended, or ended mid-fetch, it started the 20 s identity backoff for the whole process. Until the backoff expired, every `Client` (and now `AttachIdentity`) without a usable cached token sent the key alone; that's every client at startup or after an idle spell.
+  - The fetch now has its own 250 ms budget, `context.WithoutCancel` of the caller's. A caller with little time left still caches a token for the others, and every failed fetch is the source's own and backs off.
+  - A caller whose context has already ended doesn't ask the Workload API. It gets the cached token if one is usable.
+  - Cost: a caller whose deadline passes during a fetch returns up to 250 ms late, at most once per 20 s.
+  - `TestIdentityFetchIsNotTheCallers` covers this. An independent review of this change found the problem with a probe through `Client`.
 
 ## [0.141.3] - 2026-11-26
 

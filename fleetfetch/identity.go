@@ -194,17 +194,18 @@ func (i *identity) jwt(ctx context.Context) string {
 		// cannot start the backoff below for every other request in the process.
 		return stillUsable()
 	}
-	fctx, cancel := context.WithTimeout(ctx, identityFetchTimeout)
+	// The token serves the whole process, so the fetch has its own budget and
+	// not the caller's: a caller with little time left still caches a token
+	// for the others, and a failure below is always the source's own (its
+	// error, an unusable token, or identityFetchTimeout), never the caller's
+	// deadline. The cost: a caller whose deadline passes meanwhile returns up to
+	// identityFetchTimeout late, at most once per identityRetryAfter.
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), identityFetchTimeout)
 	defer cancel()
 	tok, err := i.src.Token(fctx, i.audience)
 	exp, ok := jwtExpiry(tok)
 	if err != nil || tok == "" || !ok || !exp.After(now.Add(10*time.Second)) {
-		// Back off only for the source's own failure (its error, an unusable
-		// token, or identityFetchTimeout): a caller's context that ended
-		// meanwhile says nothing about the Workload API.
-		if ctx.Err() == nil {
-			i.failUntil = now.Add(identityRetryAfter)
-		}
+		i.failUntil = now.Add(identityRetryAfter)
 		if t := stillUsable(); t != "" {
 			return t
 		}
