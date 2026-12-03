@@ -343,6 +343,11 @@ func NewClient(opts ...Option) *Client {
 		c.cacheClient = &http.Client{
 			Transport: graph.RoundTripper(&http.Transport{Proxy: cacheProxyForURL(c.cacheURL)}),
 			Timeout:   c.timeout,
+			// Never follow a redirect the cache relays. net/http would send
+			// X-API-Key, X-Spiffe-Jwt, X-Fleet-Caller and X-FF-Forward-* to
+			// the Location host, from here, around the cache and the fallback
+			// client. fetchSource handles the 3xx (isFollowedRedirect).
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
 	if c.fallback == nil {

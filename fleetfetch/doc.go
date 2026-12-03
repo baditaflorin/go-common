@@ -56,6 +56,12 @@
 // result="fallback". An upstream 5xx carrying X-FetchCache-Fetched-At is
 // instead returned as-is so negative caching is not defeated.
 //
+// A redirect the cache relays (301, 302, 303, 307 or 308 with a Location,
+// receipt or not) is never followed: net/http would carry the API key, the
+// JWT-SVID, X-Fleet-Caller and the forwarded headers to the Location host.
+// It takes the same direct fallback (an error for an archive-only source).
+// Any other 3xx, such as a 304, is returned as the response.
+//
 // A canonical load_shed 503 is also distinct from an outage. Default/static
 // fetches may degrade to equivalent direct bytes, but rendered modes return
 // ErrRenderBusy (metric result="busy") with Retry-After preserved on the
