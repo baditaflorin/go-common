@@ -177,14 +177,18 @@ func TestRelayedRedirectArchiveOnlyIsAnError(t *testing.T) {
 }
 
 // A 3xx that net/http would not have followed is the response, as before: a 304
-// (no Location), and a 300 even with a Location.
+// (no Location), a 300 even with a Location, and a 302 without one.
 func TestUnfollowedRedirectStatusIsTheResponse(t *testing.T) {
 	SetDefaultIdentity(nil, "")
 	for _, tc := range []struct {
 		status      int
 		hasLocation bool
-	}{{http.StatusNotModified, false}, {http.StatusMultipleChoices, true}} {
-		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+	}{{http.StatusNotModified, false}, {http.StatusMultipleChoices, true}, {http.StatusFound, false}} {
+		name := http.StatusText(tc.status)
+		if !tc.hasLocation {
+			name += " without Location"
+		}
+		t.Run(name, func(t *testing.T) {
 			there := newElsewhere(t)
 			location := ""
 			if tc.hasLocation {
@@ -211,5 +215,32 @@ func TestUnfollowedRedirectStatusIsTheResponse(t *testing.T) {
 				t.Fatalf("stats = %+v, want one miss", s)
 			}
 		})
+	}
+}
+
+// A cache URL ending in "/" still reaches the cache. Without the trim every
+// request would go to "//fetch", the cache's ServeMux would answer with a
+// redirect to "/fetch", and the client, which follows none, would fall back.
+func TestCacheURLTrailingSlashReachesTheCache(t *testing.T) {
+	SetDefaultIdentity(nil, "")
+	mux := http.NewServeMux()
+	var fetches atomic.Int32
+	mux.HandleFunc("/fetch", func(w http.ResponseWriter, r *http.Request) {
+		fetches.Add(1)
+		w.Header().Set("X-FetchCache-Hit", "true")
+		w.Header().Set("X-FetchCache-Fetched-At", time.Now().UTC().Format(time.RFC3339))
+		_, _ = w.Write([]byte("cached"))
+	})
+	cache := httptest.NewServer(mux)
+	defer cache.Close()
+	var fallbackCalls atomic.Int32
+	c := redirectTestClient(cache.URL+"/", &http.Client{Transport: refusingTransport{&fallbackCalls}})
+
+	resp, err := c.Get(context.Background(), "https://origin.example/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Hit || string(resp.Body) != "cached" || fetches.Load() != 1 || fallbackCalls.Load() != 0 {
+		t.Fatalf("hit=%v body=%q cache fetches=%d fallback calls=%d; want the cached answer", resp.Hit, resp.Body, fetches.Load(), fallbackCalls.Load())
 	}
 }

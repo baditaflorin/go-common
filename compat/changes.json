@@ -7,14 +7,14 @@
       "date": "2026-12-03",
       "class": "behavioural",
       "qualifier": "patch-safe",
-      "summary": "A redirect relayed by the fetch cache is no longer followed: it goes to the direct fallback (or that fallback's error; an error for Common Crawl). A 304 is still the response.",
+      "summary": "A redirect from the fetch cache is no longer followed; the fetch takes the direct fallback (or its error). A FLEET_FETCH_CACHE_URL that redirects (http to https) now always falls back.",
       "reason": "The redirect takes the cache-failure path callers already handle; following it sent the service's cache credentials to the Location host."
     },
     {
       "version": "v0.141.7",
       "date": "2026-12-03",
       "class": "security",
-      "summary": "fleetfetch.Client followed a redirect relayed by the fetch cache, sending the service's X-API-Key and X-Spiffe-Jwt to the Location host, which a website could choose. Fixed: never followed."
+      "summary": "fleetfetch.Client followed a redirect relayed by the fetch cache: it sent X-API-Key and X-Spiffe-Jwt to a host a website could choose, without SSRF guard. Fixed: never followed."
     },
     {
       "version": "v0.137.0",

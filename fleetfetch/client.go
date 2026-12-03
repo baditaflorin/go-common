@@ -315,6 +315,9 @@ func NewClient(opts ...Option) *Client {
 			c.cacheURL = DefaultURL
 		}
 	}
+	// "http://cache:18205/" would make every request go to "//fetch", which the
+	// cache's ServeMux answers with a redirect, and the cache client follows none.
+	c.cacheURL = strings.TrimRight(c.cacheURL, "/")
 	if c.maxBodyBytes == 0 {
 		c.maxBodyBytes = bodyLimitFromEnv()
 	}
