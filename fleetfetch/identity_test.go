@@ -255,6 +255,7 @@ func TestAttachIdentity(t *testing.T) {
 	src := &fakeIdentity{life: 5 * time.Minute}
 	SetDefaultIdentity(src, "")
 	first, second := newReq(), newReq()
+	first.Header.Set(SPIFFEJWTHeader, "left-over")
 	if got := AttachIdentity(first); got != IdentitySPIFFE {
 		t.Fatalf("outcome %q, want %q", got, IdentitySPIFFE)
 	}
@@ -264,10 +265,16 @@ func TestAttachIdentity(t *testing.T) {
 	if tok := first.Header.Get(SPIFFEJWTHeader); tok == "" || tok != second.Header.Get(SPIFFEJWTHeader) {
 		t.Fatalf("tokens %q / %q: want the same cached token on both", tok, second.Header.Get(SPIFFEJWTHeader))
 	}
+	if v := first.Header.Values(SPIFFEJWTHeader); len(v) != 1 || v[0] == "left-over" {
+		t.Fatalf("header values %q: want the token alone, replacing what was there", v)
+	}
+	if got := AttachIdentity(&http.Request{}); got != IdentitySPIFFE { // no Header map: must not panic
+		t.Fatalf("request without a header map: outcome %q", got)
+	}
 	if first.Header.Get(header.APIKey) != "k1234567890" {
 		t.Fatal("the API key must stay next to the JWT-SVID")
 	}
-	if src.calls != 1 || src.aud != DefaultSPIFFEAudience {
+	if src.calls != 1 || src.aud != DefaultSPIFFEAudience { // the header-less request above reused the cached token too
 		t.Fatalf("source asked %d times for audience %q, want once for %q", src.calls, src.aud, DefaultSPIFFEAudience)
 	}
 
@@ -279,5 +286,68 @@ func TestAttachIdentity(t *testing.T) {
 	}
 	if stale.Header.Get(SPIFFEJWTHeader) != "" || stale.Header.Get(header.APIKey) != "k1234567890" {
 		t.Fatalf("source down: want no JWT and the key kept, got %v", stale.Header)
+	}
+}
+
+// ctxIdentity behaves like the Workload API client: it honours its context, and can be made to hang until it ends.
+type ctxIdentity struct {
+	calls atomic.Int64
+	hang  atomic.Bool
+}
+
+func (s *ctxIdentity) Token(ctx context.Context, _ string) (string, error) {
+	s.calls.Add(1)
+	if s.hang.Load() {
+		<-ctx.Done()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return fakeJWT(time.Now().Add(5*time.Minute), 1), nil
+}
+
+// One caller whose context has ended (before or during the fetch) gets no token, but does not switch the identity off
+// for the next 20 s for every other request in the process; the source's own timeout still does.
+func TestIdentityEndedCallerDoesNotBackOff(t *testing.T) {
+	src := &ctxIdentity{}
+	id := newIdentity(src, "")
+
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if tok := id.jwt(gone); tok != "" {
+		t.Fatal("a cancelled caller got a token")
+	}
+	if src.calls.Load() != 0 {
+		t.Fatalf("a cancelled caller asked the source (%d calls)", src.calls.Load())
+	}
+
+	src.hang.Store(true)
+	short, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond) // ends mid-fetch, before identityFetchTimeout
+	defer cancelShort()
+	if tok := id.jwt(short); tok != "" {
+		t.Fatal("a caller whose deadline passed mid-fetch got a token")
+	}
+
+	src.hang.Store(false)
+	if tok := id.jwt(context.Background()); tok == "" {
+		t.Fatal("after callers that ended, a live caller got no token: their ends started the backoff")
+	}
+	if req := httptest.NewRequest(http.MethodGet, "http://cache.invalid/fetch", nil).WithContext(gone); func() string {
+		defer SetDefaultIdentity(nil, "")
+		SetDefaultIdentity(&ctxIdentity{}, "")
+		return AttachIdentity(req)
+	}() != IdentityUnavailable {
+		t.Fatal("AttachIdentity on a request whose context ended: want unavailable")
+	}
+
+	slow := &ctxIdentity{}
+	slow.hang.Store(true)
+	sid := newIdentity(slow, "")
+	if tok := sid.jwt(context.Background()); tok != "" { // the source's own identityFetchTimeout
+		t.Fatal("a hanging source gave a token")
+	}
+	slow.hang.Store(false)
+	if tok := sid.jwt(context.Background()); tok != "" || slow.calls.Load() != 1 {
+		t.Fatalf("after the source timed out: token %q, %d calls; want the backoff (no token, no second call)", tok, slow.calls.Load())
 	}
 }

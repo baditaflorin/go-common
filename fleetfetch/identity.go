@@ -129,16 +129,22 @@ func WithIdentity(src IdentitySource, audience string) Option {
 // key, which the caller still sets. Call it only for a request addressed to the
 // fetch cache: the token's audience is the cache, and a host that saw it could
 // present it there until it expires (Client likewise never sends it on the
-// direct-to-origin fallback).
+// direct-to-origin fallback). For the same reason, send req with a client that
+// does not follow redirects (CheckRedirect returning http.ErrUseLastResponse):
+// net/http carries custom headers, this one and the API key, to the new host.
 //
 // It returns what it did, with the values of Event.Identity: IdentitySPIFFE (the
-// header is set), IdentityUnavailable (the path is on but no token could be had;
-// any X-Spiffe-Jwt already on req is removed, and the request goes on its key),
-// or "" (no default identity is installed; req is left as it is).
+// header is set), IdentityUnavailable (the path is on but no token could be had,
+// for instance because req's context has already ended; any X-Spiffe-Jwt already
+// on req is removed, and the request goes on its key), or "" (no default
+// identity is installed; req is left as it is).
 func AttachIdentity(req *http.Request) string {
 	id := defaultIdentity.Load()
 	if id == nil || req == nil {
 		return ""
+	}
+	if req.Header == nil {
+		req.Header = make(http.Header)
 	}
 	if tok := id.jwt(req.Context()); tok != "" {
 		req.Header.Set(SPIFFEJWTHeader, tok)
@@ -176,21 +182,31 @@ func (i *identity) jwt(ctx context.Context) string {
 	if i.token != "" && i.exp.Sub(now) > identityMinLife {
 		return i.token
 	}
-	if now.Before(i.failUntil) {
-		// A token that is nearly out of life is still better than none, until it is not.
+	// A token that is nearly out of life is still better than none, until it is not.
+	stillUsable := func() string {
 		if i.token != "" && i.exp.Sub(now) > 10*time.Second {
 			return i.token
 		}
 		return ""
+	}
+	if now.Before(i.failUntil) || ctx.Err() != nil {
+		// A caller that is already gone asks nothing of the Workload API, so it
+		// cannot start the backoff below for every other request in the process.
+		return stillUsable()
 	}
 	fctx, cancel := context.WithTimeout(ctx, identityFetchTimeout)
 	defer cancel()
 	tok, err := i.src.Token(fctx, i.audience)
 	exp, ok := jwtExpiry(tok)
 	if err != nil || tok == "" || !ok || !exp.After(now.Add(10*time.Second)) {
-		i.failUntil = now.Add(identityRetryAfter)
-		if i.token != "" && i.exp.Sub(now) > 10*time.Second {
-			return i.token
+		// Back off only for the source's own failure (its error, an unusable
+		// token, or identityFetchTimeout): a caller's context that ended
+		// meanwhile says nothing about the Workload API.
+		if ctx.Err() == nil {
+			i.failUntil = now.Add(identityRetryAfter)
+		}
+		if t := stillUsable(); t != "" {
+			return t
 		}
 		i.token, i.exp = "", time.Time{}
 		return ""

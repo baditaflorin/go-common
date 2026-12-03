@@ -6,6 +6,10 @@
 
 - `fleetfetch.AttachIdentity(req)` adds the process-wide JWT-SVID (the one `server.New` installs with `FLEET_FETCH_CACHE_SPIFFE=dual`) to a fetch-cache request that a service builds and sends with its own HTTP client, and returns the `Event.Identity` outcome (`spiffe`, `unavailable`, or empty when no identity is installed). It reuses the cached token every `Client` in the process uses and never touches the API key (dual mode). Why: go-site-capsule's pinned proxy-pool route (0.3.0, 2026-11-20) cannot go through `Client`, which has no `proxy_pool` option, so since then its ~7.8 calls/s reach the cache on the key alone. That took the fleet's SPIFFE-authenticated share from 83% on 2026-11-17 to 0.08% on 2026-12-03 (hub `fleet:spiffe_auth_share:ratio_1h`; fetch-cache `spiffe_apikey_fallback_total{reason="no_svid"}` 7.84/s). `TestAttachIdentity` covers no identity installed, one cached token for two requests with the key kept, and a failing source removing a stale header.
 
+### Fixed
+
+- A fetch-cache call whose context had already ended, or ended while its JWT-SVID was being fetched, started the 20 s identity backoff for the whole process. Every `Client` (and now `AttachIdentity`) then sent the key alone until it expired. Such a caller now gets no token and leaves the backoff alone. The Workload API is not asked at all when the context has already ended. The source's own failures (an error, an unusable token, the 250 ms fetch timeout) still back off. `TestIdentityEndedCallerDoesNotBackOff` covers this. An independent review of this change found it with a probe through `Client`.
+
 ## [0.141.3] - 2026-11-26
 
 ### Changed
