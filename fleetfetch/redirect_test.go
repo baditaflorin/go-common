@@ -35,10 +35,11 @@ func newElsewhere(t *testing.T) *elsewhere {
 }
 
 // relayingCache answers every fetch with status and, when location is set, that
-// Location, the way the fetch cache writes a renderer's 3xx (with a receipt).
-// It checks that the request carried the key and the JWT-SVID, so a client that
-// followed the redirect would have had them to send on.
-func relayingCache(t *testing.T, status int, location string) (*httptest.Server, *atomic.Int32) {
+// Location: with receipt, the way the fetch cache writes a renderer's 3xx;
+// without, the way a redirect of the cache's own would look. It checks that the
+// request carried the key and the JWT-SVID, so a client that followed the
+// redirect would have had them to send on.
+func relayingCache(t *testing.T, status int, location string, receipt bool) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,8 +47,10 @@ func relayingCache(t *testing.T, status int, location string) (*httptest.Server,
 		if r.Header.Get(header.APIKey) == "" || r.Header.Get(SPIFFEJWTHeader) == "" {
 			t.Errorf("cache request without key or JWT-SVID")
 		}
-		w.Header().Set("X-FetchCache-Hit", "false")
-		w.Header().Set("X-FetchCache-Fetched-At", time.Now().UTC().Format(time.RFC3339))
+		if receipt {
+			w.Header().Set("X-FetchCache-Hit", "false")
+			w.Header().Set("X-FetchCache-Fetched-At", time.Now().UTC().Format(time.RFC3339))
+		}
 		if location != "" {
 			w.Header().Set("Location", location)
 		}
@@ -76,15 +79,29 @@ func redirectTestClient(cacheURL string, fallback *http.Client, opts ...Option) 
 // request, so none of the client's credentials. The fetch takes the cache-failure
 // path instead: with a fallback that refuses direct egress it is an error, and with
 // an ordinary one it is the direct fetch of the target, without credentials.
+// The same holds for a redirect without the cache's receipt (the cache's own).
 func TestRelayedRedirectIsNeverFollowed(t *testing.T) {
 	SetDefaultIdentity(nil, "")
+	type relayed struct {
+		status  int
+		receipt bool
+	}
+	cases := []relayed{{http.StatusFound, false}}
 	for _, status := range []int{
 		http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
 		http.StatusTemporaryRedirect, http.StatusPermanentRedirect,
 	} {
-		t.Run(http.StatusText(status)+"/refusing fallback", func(t *testing.T) {
+		cases = append(cases, relayed{status, true})
+	}
+	for _, tc := range cases {
+		status := tc.status
+		name := http.StatusText(status)
+		if !tc.receipt {
+			name += " without receipt"
+		}
+		t.Run(name+"/refusing fallback", func(t *testing.T) {
 			there := newElsewhere(t)
-			cache, cacheCalls := relayingCache(t, status, there.URL+"/next")
+			cache, cacheCalls := relayingCache(t, status, there.URL+"/next", tc.receipt)
 			var refused atomic.Int32
 			c := redirectTestClient(cache.URL, &http.Client{Transport: refusingTransport{&refused}})
 
@@ -108,9 +125,9 @@ func TestRelayedRedirectIsNeverFollowed(t *testing.T) {
 				t.Fatalf("stats = %+v, want 1 fallback, 1 error, no miss", s)
 			}
 		})
-		t.Run(http.StatusText(status)+"/direct fallback", func(t *testing.T) {
+		t.Run(name+"/direct fallback", func(t *testing.T) {
 			there := newElsewhere(t)
-			cache, _ := relayingCache(t, status, there.URL+"/next")
+			cache, _ := relayingCache(t, status, there.URL+"/next", tc.receipt)
 			var originReqs atomic.Int32
 			var leaked atomic.Bool
 			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -143,7 +160,7 @@ func TestRelayedRedirectIsNeverFollowed(t *testing.T) {
 func TestRelayedRedirectArchiveOnlyIsAnError(t *testing.T) {
 	SetDefaultIdentity(nil, "")
 	there := newElsewhere(t)
-	cache, _ := relayingCache(t, http.StatusFound, there.URL+"/next")
+	cache, _ := relayingCache(t, http.StatusFound, there.URL+"/next", true)
 	var fallbackCalls atomic.Int32
 	c := redirectTestClient(cache.URL, &http.Client{Transport: refusingTransport{&fallbackCalls}}, WithSource(SourceCommonCrawl))
 
@@ -173,7 +190,7 @@ func TestUnfollowedRedirectStatusIsTheResponse(t *testing.T) {
 			if tc.hasLocation {
 				location = there.URL + "/choice"
 			}
-			cache, _ := relayingCache(t, tc.status, location)
+			cache, _ := relayingCache(t, tc.status, location, true)
 			var fallbackCalls atomic.Int32
 			c := redirectTestClient(cache.URL, &http.Client{Transport: refusingTransport{&fallbackCalls}})
 
