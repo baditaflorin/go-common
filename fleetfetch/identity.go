@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -114,6 +115,37 @@ func WithIdentity(src IdentitySource, audience string) Option {
 		}
 		c.identity = newIdentity(src, audience)
 	}
+}
+
+// AttachIdentity adds the process-wide JWT-SVID (SetDefaultIdentity, which
+// server.New installs when FLEET_FETCH_CACHE_SPIFFE=dual) to req, a request to
+// the fetch cache that the caller builds and sends with its own HTTP client
+// because Client cannot make it (go-site-capsule's pinned proxy-pool route
+// sends proxy_pool, which Client has no option for). It uses the same cached
+// token as every Client in the process, so it costs no Workload API call per
+// request and blocks for at most identityFetchTimeout when a token is due.
+//
+// DUAL MODE, as for Client: it only adds X-Spiffe-Jwt and never touches the API
+// key, which the caller still sets. Call it only for a request addressed to the
+// fetch cache: the token's audience is the cache, and a host that saw it could
+// present it there until it expires (Client likewise never sends it on the
+// direct-to-origin fallback).
+//
+// It returns what it did, with the values of Event.Identity: IdentitySPIFFE (the
+// header is set), IdentityUnavailable (the path is on but no token could be had;
+// any X-Spiffe-Jwt already on req is removed, and the request goes on its key),
+// or "" (no default identity is installed; req is left as it is).
+func AttachIdentity(req *http.Request) string {
+	id := defaultIdentity.Load()
+	if id == nil || req == nil {
+		return ""
+	}
+	if tok := id.jwt(req.Context()); tok != "" {
+		req.Header.Set(SPIFFEJWTHeader, tok)
+		return IdentitySPIFFE
+	}
+	req.Header.Del(SPIFFEJWTHeader)
+	return IdentityUnavailable
 }
 
 func newIdentity(src IdentitySource, audience string) *identity {

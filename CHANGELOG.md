@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.141.6] - 2026-12-03
+
+### Added
+
+- `fleetfetch.AttachIdentity(req)` adds the process-wide JWT-SVID (the one `server.New` installs with `FLEET_FETCH_CACHE_SPIFFE=dual`) to a fetch-cache request that a service builds and sends with its own HTTP client, and returns the `Event.Identity` outcome (`spiffe`, `unavailable`, or empty when no identity is installed). It reuses the cached token every `Client` in the process uses and never touches the API key (dual mode). Why: go-site-capsule's pinned proxy-pool route (0.3.0, 2026-11-20) cannot go through `Client`, which has no `proxy_pool` option, so since then its ~7.8 calls/s reach the cache on the key alone. That took the fleet's SPIFFE-authenticated share from 83% on 2026-11-17 to 0.08% on 2026-12-03 (hub `fleet:spiffe_auth_share:ratio_1h`; fetch-cache `spiffe_apikey_fallback_total{reason="no_svid"}` 7.84/s). `TestAttachIdentity` covers no identity installed, one cached token for two requests with the key kept, and a failing source removing a stale header.
+
 ## [0.141.3] - 2026-11-26
 
 ### Changed

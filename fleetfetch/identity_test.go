@@ -229,3 +229,55 @@ func TestIdentityNotSentToOriginOnFallback(t *testing.T) {
 		t.Fatalf("origin saw X-Spiffe-Jwt %q", got)
 	}
 }
+
+// A request built outside Client (a pinned proxy-pool route) gets the process
+// default token, from the same cache, and nothing else of Client's.
+func TestAttachIdentity(t *testing.T) {
+	defer SetDefaultIdentity(nil, "")
+	newReq := func() *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "http://cache.invalid/fetch?url=x&proxy_pool=p", nil)
+		req.Header.Set(header.APIKey, "k1234567890")
+		return req
+	}
+
+	SetDefaultIdentity(nil, "")
+	req := newReq()
+	if got := AttachIdentity(req); got != "" {
+		t.Fatalf("no default identity: outcome %q, want empty", got)
+	}
+	if req.Header.Get(SPIFFEJWTHeader) != "" || req.Header.Get(header.APIKey) != "k1234567890" {
+		t.Fatalf("no default identity: request changed: %v", req.Header)
+	}
+	if got := AttachIdentity(nil); got != "" {
+		t.Fatalf("nil request: outcome %q", got)
+	}
+
+	src := &fakeIdentity{life: 5 * time.Minute}
+	SetDefaultIdentity(src, "")
+	first, second := newReq(), newReq()
+	if got := AttachIdentity(first); got != IdentitySPIFFE {
+		t.Fatalf("outcome %q, want %q", got, IdentitySPIFFE)
+	}
+	if got := AttachIdentity(second); got != IdentitySPIFFE {
+		t.Fatalf("second outcome %q, want %q", got, IdentitySPIFFE)
+	}
+	if tok := first.Header.Get(SPIFFEJWTHeader); tok == "" || tok != second.Header.Get(SPIFFEJWTHeader) {
+		t.Fatalf("tokens %q / %q: want the same cached token on both", tok, second.Header.Get(SPIFFEJWTHeader))
+	}
+	if first.Header.Get(header.APIKey) != "k1234567890" {
+		t.Fatal("the API key must stay next to the JWT-SVID")
+	}
+	if src.calls != 1 || src.aud != DefaultSPIFFEAudience {
+		t.Fatalf("source asked %d times for audience %q, want once for %q", src.calls, src.aud, DefaultSPIFFEAudience)
+	}
+
+	SetDefaultIdentity(&fakeIdentity{err: errors.New("workload api down")}, "")
+	stale := newReq()
+	stale.Header.Set(SPIFFEJWTHeader, "left-over")
+	if got := AttachIdentity(stale); got != IdentityUnavailable {
+		t.Fatalf("source down: outcome %q, want %q", got, IdentityUnavailable)
+	}
+	if stale.Header.Get(SPIFFEJWTHeader) != "" || stale.Header.Get(header.APIKey) != "k1234567890" {
+		t.Fatalf("source down: want no JWT and the key kept, got %v", stale.Header)
+	}
+}
