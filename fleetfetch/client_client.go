@@ -430,7 +430,7 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 			if resp.StatusCode == http.StatusServiceUnavailable {
 				return nil, &ArchiveUnavailableError{StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"), Source: source}
 			}
-			return nil, fmt.Errorf("fleetfetch: Common Crawl cache status %d", resp.StatusCode)
+			return nil, fmt.Errorf("fleetfetch: %s cache status %d", archiveRequestLabel(source, CaptureSharedFromContext(ctx)), resp.StatusCode)
 		}
 		if message, shed := loadshed.DecodeShed(resp.StatusCode, body); shed {
 			busyErr := &RenderBusyError{
@@ -459,7 +459,7 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	if resp.StatusCode >= 400 && fetchedAt == "" && !archiveMiss {
 		if archiveOnly {
 			c.errs.Add(1)
-			return nil, fmt.Errorf("fleetfetch: Common Crawl cache rejected with status %d", resp.StatusCode)
+			return nil, fmt.Errorf("fleetfetch: %s cache rejected with status %d", archiveRequestLabel(source, CaptureSharedFromContext(ctx)), resp.StatusCode)
 		}
 		return c.directFetch(ctx, targetURL, merged, fmt.Errorf("cache rejected with status %d (no X-FetchCache headers)", resp.StatusCode))
 	}
@@ -592,4 +592,15 @@ func (c *Client) currentAPIKey() (string, uint64) {
 		return c.apiKeySrc.Current()
 	}
 	return c.apiKey, 0
+}
+
+// archiveRequestLabel describes the actual requested policy in diagnostics.
+func archiveRequestLabel(source Source, shared bool) string {
+	if shared {
+		return "shared capture"
+	}
+	if source == SourceCaptureStore {
+		return "Capture Store"
+	}
+	return "Common Crawl"
 }

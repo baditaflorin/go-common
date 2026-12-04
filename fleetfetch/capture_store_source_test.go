@@ -69,3 +69,19 @@ func TestCaptureSharedRefusesMissingStorageReceipt(t *testing.T) {
 		t.Fatalf("response=%v err=%v fallbacks=%d", resp, err, c.Stats().Fallbacks)
 	}
 }
+
+func TestArchiveErrorLabelsIdentifyRequestedPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		source Source
+		shared bool
+		want   string
+	}{
+		{SourceCaptureStore, false, "Capture Store"},
+		{SourceCommonCrawl, false, "Common Crawl"},
+		{SourceLive, true, "shared capture"},
+	} {
+		if got := archiveRequestLabel(tc.source, tc.shared); got != tc.want {
+			t.Errorf("source=%q shared=%v got %q, want %q", tc.source, tc.shared, got, tc.want)
+		}
+	}
+}
