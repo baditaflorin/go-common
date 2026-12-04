@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -71,6 +72,11 @@ func TestCaptureSharedRefusesMissingStorageReceipt(t *testing.T) {
 }
 
 func TestArchiveErrorLabelsIdentifyRequestedPolicy(t *testing.T) {
+	cache := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "rejected", http.StatusBadRequest)
+	}))
+	defer cache.Close()
+	client := NewClient(WithCacheURL(cache.URL))
 	for _, tc := range []struct {
 		source Source
 		shared bool
@@ -80,8 +86,13 @@ func TestArchiveErrorLabelsIdentifyRequestedPolicy(t *testing.T) {
 		{SourceCommonCrawl, false, "Common Crawl"},
 		{SourceLive, true, "shared capture"},
 	} {
-		if got := archiveRequestLabel(tc.source, tc.shared); got != tc.want {
-			t.Errorf("source=%q shared=%v got %q, want %q", tc.source, tc.shared, got, tc.want)
+		ctx := WithRequestSource(context.Background(), tc.source)
+		if tc.shared {
+			ctx = WithCaptureShared(ctx)
+		}
+		_, err := client.Get(ctx, "https://example.test/")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("source=%q shared=%v got %v, want error naming %s", tc.source, tc.shared, err, tc.want)
 		}
 	}
 }
