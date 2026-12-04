@@ -169,11 +169,15 @@ func (e *CacheAuthError) Unwrap() error { return ErrCacheAuth }
 type ArchiveUnavailableError struct {
 	StatusCode int
 	RetryAfter string
+	Source     Source
 }
 
 func (e *ArchiveUnavailableError) Error() string {
 	if e == nil {
 		return ErrArchiveUnavailable.Error()
+	}
+	if e.Source == SourceCaptureStore {
+		return fmt.Sprintf("fleetfetch: Capture Store cache status %d", e.StatusCode)
 	}
 	return fmt.Sprintf("fleetfetch: Common Crawl cache status %d", e.StatusCode)
 }

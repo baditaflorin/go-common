@@ -428,7 +428,7 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 				return nil, errors.New("fleetfetch: shared capture service unavailable")
 			}
 			if resp.StatusCode == http.StatusServiceUnavailable {
-				return nil, &ArchiveUnavailableError{StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
+				return nil, &ArchiveUnavailableError{StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"), Source: source}
 			}
 			return nil, fmt.Errorf("fleetfetch: Common Crawl cache status %d", resp.StatusCode)
 		}
