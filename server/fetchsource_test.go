@@ -175,3 +175,21 @@ func TestServerHandlerPropagatesFetchSourceToFleetFetch(t *testing.T) {
 		t.Fatalf("handler body = %q", rec.Body.String())
 	}
 }
+
+func TestCaptureStoreSourceRequiresCache(t *testing.T) {
+	called := false
+	h := fetchSourceMiddleware("go_example", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		if source, ok := fleetfetch.RequestSourceFromContext(r.Context()); !ok || source != fleetfetch.SourceCaptureStore {
+			t.Errorf("source = %v, %v", source, ok)
+		}
+		if !safehttp.RequiredFetchCacheFromContext(r.Context()) {
+			t.Error("archive request is not fail-closed")
+		}
+	}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/?source=capture-store", nil))
+	if !called || w.Code != http.StatusOK {
+		t.Fatalf("called=%v status=%d", called, w.Code)
+	}
+}

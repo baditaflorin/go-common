@@ -10,10 +10,27 @@ import (
 
 func fetchSourceMiddleware(appName string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if appName != fetchCacheServiceAppName {
+			if captures, ok := r.URL.Query()["fetch_capture"]; ok {
+				if len(captures) != 1 || (captures[0] != "shared" && captures[0] != "off") {
+					http.Error(w, "fetch_capture must be shared or off", http.StatusBadRequest)
+					return
+				}
+				if captures[0] == "shared" {
+					ctx := fleetfetch.WithCaptureShared(r.Context())
+					ctx = safehttp.RequireFetchCacheContext(ctx)
+					r = r.WithContext(ctx)
+				}
+			}
+		}
 		values, specified := r.URL.Query()["source"]
 		if !specified {
 			configured, err := fleetfetch.ParseSource(os.Getenv(fleetfetch.EnvSource))
-			if err == nil && configured == fleetfetch.SourceCommonCrawl &&
+			if err == nil && configured != fleetfetch.SourceLive && fleetfetch.CaptureSharedFromContext(r.Context()) {
+				http.Error(w, "fetch_capture=shared requires a live source", http.StatusBadRequest)
+				return
+			}
+			if err == nil && configured != fleetfetch.SourceLive &&
 				appName != fetchCacheServiceAppName && r.URL.Path != "/selftest" {
 				ctx := safehttp.RequireFetchCacheContext(r.Context())
 				next.ServeHTTP(w, r.WithContext(ctx))
@@ -31,6 +48,10 @@ func fetchSourceMiddleware(appName string, next http.Handler) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if source != fleetfetch.SourceLive && fleetfetch.CaptureSharedFromContext(r.Context()) {
+			http.Error(w, "fetch_capture=shared requires a live source", http.StatusBadRequest)
+			return
+		}
 		ctx := fleetfetch.WithRequestSource(r.Context(), source)
 		// An archive request must not escape to the live origin just because
 		// a service's page-fetch client opted out of the ordinary cache path.
@@ -38,7 +59,7 @@ func fetchSourceMiddleware(appName string, next http.Handler) http.Handler {
 		// The hop header is a loop guard, not proof of caller identity, so
 		// trusting it on every service would let a caller force an archive
 		// request live. /selftest remains a real origin probe by contract.
-		if source == fleetfetch.SourceCommonCrawl && appName != fetchCacheServiceAppName && r.URL.Path != "/selftest" {
+		if source != fleetfetch.SourceLive && appName != fetchCacheServiceAppName && r.URL.Path != "/selftest" {
 			ctx = safehttp.RequireFetchCacheContext(ctx)
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))

@@ -171,6 +171,11 @@ func (c *Client) SourceForRequest(ctx context.Context) Source {
 	if c == nil {
 		return SourceLive
 	}
+	// An explicitly requested private archive must never be overridden by a
+	// client pinned to live; doing so could contact the origin unexpectedly.
+	if requestSource, ok := RequestSourceFromContext(ctx); ok && requestSource == SourceCaptureStore {
+		return requestSource
+	}
 	if !c.sourceExplicit {
 		if requestSource, ok := RequestSourceFromContext(ctx); ok {
 			return requestSource
@@ -183,11 +188,14 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	if targetURL == "" {
 		return nil, errors.New("fleetfetch: empty target url")
 	}
-	if source != SourceLive && source != SourceCommonCrawl {
+	if source != SourceLive && source != SourceCommonCrawl && source != SourceCaptureStore {
 		return nil, fmt.Errorf("fleetfetch: unsupported source %q", source)
 	}
 	if source == SourceCommonCrawl && render != RenderDefault {
 		return nil, errors.New("fleetfetch: Common Crawl cannot be combined with live render modes")
+	}
+	if CaptureSharedFromContext(ctx) && (source != SourceLive || c.noCache) {
+		return nil, errors.New("fleetfetch: shared capture requires a live fetch-cache request")
 	}
 	start := time.Now()
 	// idOutcome is what the identity path did for the last cache request of this
@@ -248,13 +256,15 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	// by-design direct probes as cache traffic. ViaFallback stays true on
 	// the Response (the body came via the direct path). Keeps these
 	// throwaway probes out of the cache and its singleflight entirely.
-	if c.noCache && source == SourceCommonCrawl {
-		return nil, errors.New("fleetfetch: Common Crawl source requires the fetch cache")
+	if c.noCache && source != SourceLive {
+		return nil, errors.New("fleetfetch: archive source requires the fetch cache")
 	}
 	if c.noCache {
 		return c.directFetch(ctx, targetURL, merged, nil)
 	}
-	archiveOnly := source == SourceCommonCrawl
+	// An explicitly requested capture also requires the cache. Falling back
+	// directly would return a successful page without even attempting retention.
+	archiveOnly := source != SourceLive || CaptureSharedFromContext(ctx)
 	if c.apiKeyErr != nil {
 		c.errs.Add(1)
 		return nil, c.apiKeyErr
@@ -288,6 +298,9 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	}
 	if source != SourceLive {
 		q.Set("source", string(source))
+	}
+	if CaptureSharedFromContext(ctx) && source == SourceLive {
+		q.Set("capture", "shared")
 	}
 	reqURL := c.cacheURL + "/fetch?" + q.Encode()
 
@@ -411,6 +424,9 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	if resp.StatusCode >= 500 && fetchedAt == "" {
 		if archiveOnly {
 			c.errs.Add(1)
+			if CaptureSharedFromContext(ctx) {
+				return nil, errors.New("fleetfetch: shared capture service unavailable")
+			}
 			if resp.StatusCode == http.StatusServiceUnavailable {
 				return nil, &ArchiveUnavailableError{StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
 			}
@@ -439,12 +455,17 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	// headers → the cache itself rejected us (auth, malformed input,
 	// rate limit), not an upstream-passed 4xx. Fall back so the
 	// producer still gets a real response.
-	if resp.StatusCode >= 400 && fetchedAt == "" {
+	archiveMiss := source == SourceCaptureStore && resp.StatusCode == http.StatusNotFound && resp.Header.Get("X-CaptureStore-Capture-Found") == "false" && resp.Header.Get("X-FetchCache-Source") == string(SourceCaptureStore)
+	if resp.StatusCode >= 400 && fetchedAt == "" && !archiveMiss {
 		if archiveOnly {
 			c.errs.Add(1)
 			return nil, fmt.Errorf("fleetfetch: Common Crawl cache rejected with status %d", resp.StatusCode)
 		}
 		return c.directFetch(ctx, targetURL, merged, fmt.Errorf("cache rejected with status %d (no X-FetchCache headers)", resp.StatusCode))
+	}
+	if CaptureSharedFromContext(ctx) && (resp.Header.Get("X-FetchCache-Capture-Outcome") != "stored" || resp.Header.Get("X-FetchCache-Capture-ID") == "") {
+		c.errs.Add(1)
+		return nil, errors.New("fleetfetch: requested shared capture was not stored")
 	}
 
 	out := &Response{

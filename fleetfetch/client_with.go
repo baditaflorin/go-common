@@ -116,8 +116,9 @@ func WithRender(mode string) Option {
 type Source string
 
 const (
-	SourceLive        Source = ""
-	SourceCommonCrawl Source = "commoncrawl"
+	SourceLive         Source = ""
+	SourceCommonCrawl  Source = "commoncrawl"
+	SourceCaptureStore Source = "capture-store"
 )
 
 // WithSource selects live fetching (default) or a Common Crawl archive capture.

@@ -1,0 +1,71 @@
+package fleetfetch
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestCaptureStoreSourceFailsClosedAndOverridesPinnedLive(t *testing.T) {
+	hits := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if got := r.URL.Query().Get("source"); got != "capture-store" {
+			t.Errorf("source=%q", got)
+		}
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	c := NewClient(WithCacheURL(server.URL), WithSource(SourceLive))
+	ctx := WithRequestSource(context.Background(), SourceCaptureStore)
+	resp, err := c.Get(ctx, "https://example.test/")
+	if err == nil || resp != nil || hits != 1 || c.Stats().Fallbacks != 0 {
+		t.Fatalf("response=%v err=%v cache requests=%d", resp, err, hits)
+	}
+}
+
+func TestCaptureSharedUsesCacheQuery(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("capture"); got != "shared" {
+			t.Errorf("capture=%q", got)
+		}
+		w.Header().Set("X-FetchCache-Fetched-At", "2026-12-01T00:00:00Z")
+		w.Header().Set("X-FetchCache-Capture-Outcome", "stored")
+		w.Header().Set("X-FetchCache-Capture-ID", "capture_1")
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+	c := NewClient(WithCacheURL(server.URL))
+	if _, err := c.Get(WithCaptureShared(context.Background()), "https://example.test/"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCaptureStoreArchiveMissIsNotLiveFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-FetchCache-Source", "capture-store")
+		w.Header().Set("X-CaptureStore-Capture-Found", "false")
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	defer server.Close()
+	c := NewClient(WithCacheURL(server.URL))
+	resp, err := c.Get(WithRequestSource(context.Background(), SourceCaptureStore), "https://example.test/")
+	if err != nil || resp == nil || resp.Status != http.StatusNotFound || resp.ViaFallback {
+		t.Fatalf("response=%v err=%v", resp, err)
+	}
+}
+
+func TestCaptureSharedRefusesMissingStorageReceipt(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-FetchCache-Fetched-At", "2026-12-01T00:00:00Z")
+		w.Header().Set("X-FetchCache-Capture-Outcome", "disabled")
+		_, _ = w.Write([]byte("page"))
+	}))
+	defer server.Close()
+	c := NewClient(WithCacheURL(server.URL))
+	resp, err := c.Get(WithCaptureShared(context.Background()), "https://example.test/")
+	if err == nil || resp != nil || c.Stats().Fallbacks != 0 {
+		t.Fatalf("response=%v err=%v fallbacks=%d", resp, err, c.Stats().Fallbacks)
+	}
+}

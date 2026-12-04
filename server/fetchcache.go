@@ -43,13 +43,19 @@ const fetchCacheServiceAppName = "go_infrastructure_fetch_cache"
 type fetchCacheDelegate struct{ c *fleetfetch.Client }
 
 func (d fetchCacheDelegate) FetchGet(ctx context.Context, target string, h http.Header) (*safehttp.FetchResult, error) {
-	archiveOnly := d.c != nil && d.c.SourceForRequest(ctx) == fleetfetch.SourceCommonCrawl
+	archiveOnly := d.c != nil && (d.c.SourceForRequest(ctx) != fleetfetch.SourceLive || fleetfetch.CaptureSharedFromContext(ctx))
 	archiveFailure := func() (*safehttp.FetchResult, error) {
 		if !archiveOnly {
 			return nil, fmt.Errorf("fetch-cache: unable to serve %q", target)
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if d.c.SourceForRequest(ctx) == fleetfetch.SourceCaptureStore {
+			return &safehttp.FetchResult{Status: http.StatusBadGateway, Header: http.Header{"Content-Type": []string{"text/plain; charset=utf-8"}}, Body: []byte("Capture Store archive fetch unavailable")}, nil
+		}
+		if fleetfetch.CaptureSharedFromContext(ctx) {
+			return &safehttp.FetchResult{Status: http.StatusBadGateway, Header: http.Header{"Content-Type": []string{"text/plain; charset=utf-8"}}, Body: []byte("shared capture fetch unavailable")}, nil
 		}
 		return commonCrawlUnavailableResult(), nil
 	}
