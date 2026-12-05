@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.141.9] - 2026-12-06
+
+### Fixed
+
+- Capture Store reads reload a rotated protected token on HTTP 401 and retry once only if the token changed. Authorization denials and writes are never retried, preserving ownership and write semantics.
+
 ## [0.141.8] - 2026-12-05
 
 ### Added

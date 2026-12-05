@@ -199,6 +199,21 @@ func (c *Client) do(ctx context.Context, method, p string, q url.Values, body []
 	if err != nil {
 		return nil, errors.New("capturestore: request failed")
 	}
+	// An atomic directory-mounted rotation can race a cached credential. A
+	// 401 on a read permits one retry only when the protected file now contains
+	// a different key. Never retry writes, and never retry authorization
+	// failures such as 403: those may represent a real ownership boundary.
+	if resp.StatusCode == http.StatusUnauthorized && method == http.MethodGet && c.tokenSource != nil {
+		if replacement, changed := c.tokenSource.Rejected(token); changed && strings.TrimSpace(replacement) != "" {
+			resp.Body.Close()
+			retry := req.Clone(ctx)
+			retry.Header.Set("Authorization", "Bearer "+strings.TrimSpace(replacement))
+			resp, err = c.http.Do(retry)
+			if err != nil {
+				return nil, errors.New("capturestore: request failed")
+			}
+		}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		resp.Body.Close()
 		return nil, fmt.Errorf("capturestore: server returned HTTP %d", resp.StatusCode)

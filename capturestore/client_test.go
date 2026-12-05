@@ -12,9 +12,80 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestReadReloadsRotatedTokenOnlyAfterUnauthorized(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(path, []byte("old-key"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if calls == 1 {
+					if r.Header.Get("Authorization") != "Bearer old-key" {
+						t.Error("incorrect initial token")
+					}
+					next := path + ".next"
+					if err := os.WriteFile(next, []byte("new-key"), 0600); err != nil {
+						t.Error(err)
+					}
+					if err := os.Rename(next, path); err != nil {
+						t.Error(err)
+					}
+					w.WriteHeader(status)
+					return
+				}
+				if r.Header.Get("Authorization") != "Bearer new-key" {
+					t.Error("rotated token not used")
+				}
+				_, _ = w.Write([]byte(`{"captures":[],"total":0}`))
+			}))
+			defer s.Close()
+			c, err := New(Config{URL: s.URL, TokenFile: path, Transport: s.Client().Transport})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.List(context.Background(), ListOptions{})
+			if status == http.StatusUnauthorized && (err != nil || calls != 2) {
+				t.Fatalf("retry: calls=%d err=%v", calls, err)
+			}
+			if status == http.StatusForbidden && (err == nil || calls != 1) {
+				t.Fatalf("forbidden: calls=%d err=%v", calls, err)
+			}
+		})
+	}
+}
+
+func TestUnauthorizedWriteIsNotRetried(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("old-key"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if err := os.WriteFile(path, []byte("new-key"), 0600); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer s.Close()
+	c, err := New(Config{URL: s.URL, TokenFile: path, Transport: s.Client().Transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.do(context.Background(), http.MethodPost, "/v1/captures", nil, []byte("body"), "", nil, nil)
+	if err == nil || calls != 1 {
+		t.Fatalf("write: calls=%d err=%v", calls, err)
+	}
+}
 
 func testClient(t *testing.T, h http.Handler) (*Client, *httptest.Server) {
 	t.Helper()
