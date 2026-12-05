@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.141.7] - 2026-12-05
+
+### Added
+
+- `fleetfetch` and the server request middleware support the opt-in `capture-store` source and `fetch_capture=shared`. Capture Store misses and shared-capture requests fail closed without contacting the origin as a fallback; shared captures require a storage receipt. The source and capture policy can be selected per request, and diagnostics identify the requested archive. Unit tests cover source propagation, archive misses, missing receipts and forbidden fallback.
+
 ## [0.141.6] - 2026-12-03
 
 ### Added

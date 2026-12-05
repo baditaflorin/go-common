@@ -7,6 +7,21 @@ import (
 )
 
 type requestSourceContextKey struct{}
+type captureSharedContextKey struct{}
+
+// WithCaptureShared requests that the fleet cache archive the response it
+// actually serves, without bypassing a warm cache or shared acquisition.
+func WithCaptureShared(ctx context.Context) context.Context {
+	return context.WithValue(ctx, captureSharedContextKey{}, true)
+}
+
+func CaptureSharedFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(captureSharedContextKey{}).(bool)
+	return v
+}
 
 // WithRequestSource attaches a per-inbound-request fetch source to ctx.
 // The server package uses this after validating the source query parameter.
@@ -32,6 +47,8 @@ func ParseSource(value string) (Source, error) {
 		return SourceLive, nil
 	case "commoncrawl":
 		return SourceCommonCrawl, nil
+	case "capture-store":
+		return SourceCaptureStore, nil
 	default:
 		return SourceLive, fmt.Errorf("fleetfetch: unsupported source %q", value)
 	}
