@@ -195,6 +195,7 @@ func TestCaptureStoreSourceRequiresCache(t *testing.T) {
 }
 
 func TestFleetCaptureCorpusPropagatesAndRequiresCache(t *testing.T) {
+	t.Setenv("FLEET_CAPTURE_CORPUS_SUPPORTED", "true")
 	called := false
 	h := fetchSourceMiddleware("go_example", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
@@ -211,6 +212,17 @@ func TestFleetCaptureCorpusPropagatesAndRequiresCache(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/?fetch_capture_corpus=unknown", nil))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid corpus status=%d", w.Code)
+	}
+}
+
+func TestFleetCaptureCorpusDisabledByDefault(t *testing.T) {
+	t.Setenv("FLEET_CAPTURE_CORPUS_SUPPORTED", "")
+	called := false
+	h := fetchSourceMiddleware("go_example", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/?source=capture-store&fetch_capture_corpus=fleet", nil))
+	if called || w.Code != http.StatusBadRequest {
+		t.Fatalf("called=%v status=%d", called, w.Code)
 	}
 }
 

@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/baditaflorin/go-common/fleetfetch"
 	"github.com/baditaflorin/go-common/safehttp"
@@ -12,6 +13,13 @@ func fetchSourceMiddleware(appName string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if appName != fetchCacheServiceAppName {
 			if corpora, ok := r.URL.Query()["fetch_capture_corpus"]; ok {
+				// Only services individually checked for live-only side paths may
+				// advertise this mode. A shared middleware alone cannot guarantee
+				// that a service has no custom HTTP client or secondary live leg.
+				if !strings.EqualFold(strings.TrimSpace(os.Getenv("FLEET_CAPTURE_CORPUS_SUPPORTED")), "true") {
+					http.Error(w, "fleet capture corpus is not enabled for this service", http.StatusBadRequest)
+					return
+				}
 				if len(corpora) != 1 || corpora[0] != "fleet" {
 					http.Error(w, "fetch_capture_corpus must be fleet", http.StatusBadRequest)
 					return

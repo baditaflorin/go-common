@@ -4,7 +4,7 @@
 
 ### Added
 
-- `fleetfetch.WithFleetCaptureCorpus` and the `fetch_capture_corpus=fleet` request flag select the independent Fleet Capsule for an explicitly requested archive read or shared capture. Distinct fetch-cache wire values and a required corpus receipt prevent a compatible caller from accepting an older cache's default corpus. A corpus-specific access denial does not disable ordinary fetches. Tests cover propagation, fail-closed reads, receipts and isolated denial. The feature remains opt-in and requires a separately configured, compatible fetch-cache and authorized callers.
+- `fleetfetch.WithFleetCaptureCorpus` and the `fetch_capture_corpus=fleet` request flag select the independent Fleet Capsule for an explicitly requested archive read or shared capture. Distinct fetch-cache wire values and a required corpus receipt prevent a compatible caller from accepting an older cache's default corpus. A corpus-specific access denial does not disable ordinary fetches. The server flag is rejected unless `FLEET_CAPTURE_CORPUS_SUPPORTED=true` is set for a service that has been individually verified to avoid live-only side paths. Tests cover propagation, default denial, fail-closed reads, receipts and isolated denial. The feature also requires a separately configured, compatible fetch-cache and authorized callers.
 
 ## [0.141.7] - 2026-12-05
 
