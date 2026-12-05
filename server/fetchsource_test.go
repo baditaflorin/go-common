@@ -193,3 +193,37 @@ func TestCaptureStoreSourceRequiresCache(t *testing.T) {
 		t.Fatalf("called=%v status=%d", called, w.Code)
 	}
 }
+
+func TestFleetCaptureCorpusPropagatesAndRequiresCache(t *testing.T) {
+	called := false
+	h := fetchSourceMiddleware("go_example", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		if !fleetfetch.FleetCaptureCorpusFromContext(r.Context()) || !safehttp.RequiredFetchCacheFromContext(r.Context()) {
+			t.Error("fleet corpus did not require the cache")
+		}
+	}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/?source=capture-store&fetch_capture_corpus=fleet", nil))
+	if !called || w.Code != http.StatusOK {
+		t.Fatalf("called=%v status=%d", called, w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/?fetch_capture_corpus=unknown", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid corpus status=%d", w.Code)
+	}
+}
+
+func TestFleetWireSourceIsOnlyAcceptedByFetchCache(t *testing.T) {
+	for _, tc := range []struct {
+		app  string
+		want int
+	}{{fetchCacheServiceAppName, http.StatusOK}, {"go_example", http.StatusBadRequest}} {
+		w := httptest.NewRecorder()
+		h := fetchSourceMiddleware(tc.app, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/?source=fleet-capture-store", nil))
+		if w.Code != tc.want {
+			t.Fatalf("app=%s status=%d", tc.app, w.Code)
+		}
+	}
+}

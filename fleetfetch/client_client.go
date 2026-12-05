@@ -197,6 +197,10 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	if CaptureSharedFromContext(ctx) && (source != SourceLive || c.noCache) {
 		return nil, errors.New("fleetfetch: shared capture requires a live fetch-cache request")
 	}
+	fleetCorpus := FleetCaptureCorpusFromContext(ctx)
+	if fleetCorpus && source != SourceCaptureStore && !CaptureSharedFromContext(ctx) {
+		return nil, errors.New("fleetfetch: fleet corpus requires capture-store or shared capture")
+	}
 	start := time.Now()
 	// idOutcome is what the identity path did for the last cache request of this
 	// call ("" when it is not enabled), reported as Event.Identity.
@@ -299,8 +303,14 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	if source != SourceLive {
 		q.Set("source", string(source))
 	}
+	if fleetCorpus && source == SourceCaptureStore {
+		q.Set("source", "fleet-capture-store")
+	}
 	if CaptureSharedFromContext(ctx) && source == SourceLive {
 		q.Set("capture", "shared")
+		if fleetCorpus {
+			q.Set("capture", "fleet-shared")
+		}
 	}
 	reqURL := c.cacheURL + "/fetch?" + q.Encode()
 
@@ -403,6 +413,10 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 		// including a negative-cached 5xx. Preserve it exactly; direct-fetching
 		// here defeats negative caching and multiplies origin load per caller.
 		fetchedAt = resp.Header.Get("X-FetchCache-Fetched-At")
+		if fleetCorpus && resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-FetchCache-Capture-Corpus-Error") == "denied" {
+			c.errs.Add(1)
+			return nil, errors.New("fleetfetch: fleet corpus access denied")
+		}
 		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && fetchedAt == "" {
 			// A file-backed key that the cache does not know may just have been
 			// renewed: read the file once more and, if it holds another key, send
@@ -455,6 +469,10 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	// headers → the cache itself rejected us (auth, malformed input,
 	// rate limit), not an upstream-passed 4xx. Fall back so the
 	// producer still gets a real response.
+	if fleetCorpus && resp.Header.Get("X-FetchCache-Capture-Corpus") != "fleet" {
+		c.errs.Add(1)
+		return nil, errors.New("fleetfetch: fleet corpus receipt missing")
+	}
 	archiveMiss := source == SourceCaptureStore && resp.StatusCode == http.StatusNotFound && resp.Header.Get("X-CaptureStore-Capture-Found") == "false" && resp.Header.Get("X-FetchCache-Source") == string(SourceCaptureStore)
 	if resp.StatusCode >= 400 && fetchedAt == "" && !archiveMiss {
 		if archiveOnly {

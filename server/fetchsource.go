@@ -11,6 +11,15 @@ import (
 func fetchSourceMiddleware(appName string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if appName != fetchCacheServiceAppName {
+			if corpora, ok := r.URL.Query()["fetch_capture_corpus"]; ok {
+				if len(corpora) != 1 || corpora[0] != "fleet" {
+					http.Error(w, "fetch_capture_corpus must be fleet", http.StatusBadRequest)
+					return
+				}
+				ctx := fleetfetch.WithFleetCaptureCorpus(r.Context())
+				ctx = safehttp.RequireFetchCacheContext(ctx)
+				r = r.WithContext(ctx)
+			}
 			if captures, ok := r.URL.Query()["fetch_capture"]; ok {
 				if len(captures) != 1 || (captures[0] != "shared" && captures[0] != "off") {
 					http.Error(w, "fetch_capture must be shared or off", http.StatusBadRequest)
@@ -43,7 +52,13 @@ func fetchSourceMiddleware(appName string, next http.Handler) http.Handler {
 			http.Error(w, "source must be specified once", http.StatusBadRequest)
 			return
 		}
-		source, err := fleetfetch.ParseSource(values[0])
+		sourceValue := values[0]
+		// This wire value is interpreted by the fetch-cache handler only;
+		// other services must use source=capture-store plus the corpus flag.
+		if appName == fetchCacheServiceAppName && sourceValue == "fleet-capture-store" {
+			sourceValue = "capture-store"
+		}
+		source, err := fleetfetch.ParseSource(sourceValue)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

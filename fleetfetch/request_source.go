@@ -8,6 +8,20 @@ import (
 
 type requestSourceContextKey struct{}
 type captureSharedContextKey struct{}
+type fleetCorpusContextKey struct{}
+
+// WithFleetCaptureCorpus selects the separate Fleet Capsule corpus for this request.
+func WithFleetCaptureCorpus(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fleetCorpusContextKey{}, true)
+}
+
+func FleetCaptureCorpusFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(fleetCorpusContextKey{}).(bool)
+	return v
+}
 
 // WithCaptureShared requests that the fleet cache archive the response it
 // actually serves, without bypassing a warm cache or shared acquisition.
