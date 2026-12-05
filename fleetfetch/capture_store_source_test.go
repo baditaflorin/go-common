@@ -71,6 +71,55 @@ func TestCaptureSharedRefusesMissingStorageReceipt(t *testing.T) {
 	}
 }
 
+func TestFleetCorpusRequiresDistinctWireModeAndReceipt(t *testing.T) {
+	ack := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("source") != "fleet-capture-store" {
+			t.Errorf("source=%q", r.URL.Query().Get("source"))
+		}
+		if ack {
+			w.Header().Set("X-FetchCache-Capture-Corpus", "fleet")
+		}
+		w.Header().Set("X-FetchCache-Source", "capture-store")
+		w.Header().Set("X-FetchCache-Fetched-At", "2026-12-01T00:00:00Z")
+		_, _ = w.Write([]byte("stored"))
+	}))
+	defer server.Close()
+	client := NewClient(WithCacheURL(server.URL))
+	ctx := WithFleetCaptureCorpus(WithRequestSource(context.Background(), SourceCaptureStore))
+	if response, err := client.Get(ctx, "https://example.test/"); err == nil || response != nil {
+		t.Fatalf("missing receipt: response=%v err=%v", response, err)
+	}
+	ack = true
+	if response, err := client.Get(ctx, "https://example.test/"); err != nil || string(response.Body) != "stored" {
+		t.Fatalf("response=%v err=%v", response, err)
+	}
+	if client.Stats().Fallbacks != 0 {
+		t.Fatal("archive request fell back")
+	}
+}
+
+func TestFleetSharedUsesDistinctWireModeAndDenialDoesNotPoisonOtherRequests(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("capture") == "fleet-shared" {
+			w.Header().Set("X-FetchCache-Capture-Corpus-Error", "denied")
+			http.Error(w, "denied", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("X-FetchCache-Fetched-At", "2026-12-01T00:00:00Z")
+		_, _ = w.Write([]byte("normal"))
+	}))
+	defer server.Close()
+	client := NewClient(WithCacheURL(server.URL))
+	ctx := WithFleetCaptureCorpus(WithCaptureShared(context.Background()))
+	if response, err := client.Get(ctx, "https://example.test/"); err == nil || response != nil {
+		t.Fatalf("response=%v err=%v", response, err)
+	}
+	if response, err := client.Get(context.Background(), "https://example.test/"); err != nil || string(response.Body) != "normal" {
+		t.Fatalf("ordinary request response=%v err=%v", response, err)
+	}
+}
+
 func TestArchiveErrorLabelsIdentifyRequestedPolicy(t *testing.T) {
 	cache := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rejected", http.StatusBadRequest)
