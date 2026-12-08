@@ -1,6 +1,21 @@
 // Package profiling provides opt-in continuous Go profiling through Grafana
 // Pyroscope. Importing this package has no runtime effect until a server
 // address is configured.
+//
+// Environment (all optional except the server address):
+//
+//	PYROSCOPE_SERVER_ADDRESS  the receiver; unset keeps profiling off
+//	PYROSCOPE_UPLOAD_RATE     push interval, 10s to 1m
+//	APP_ENVIRONMENT           tag environment
+//	APP_VERSION               tag version (else the version passed to WithVersion)
+//	FLEET_NODE                tag host: the logical server this replica runs on
+//	PROFILING_INSTANCE        tag instance: a stable name for one container
+//
+// Per server or all servers of one service in Pyroscope:
+//
+//	one server   {service_name="ad-density",host="infer-runtime"}
+//	all servers  {service_name="ad-density"}
+//	one server, every service  {host="dockerhost"}
 package profiling
 
 import (
@@ -23,6 +38,8 @@ const (
 	uploadRateEnv     = "PYROSCOPE_UPLOAD_RATE"
 	environmentEnv    = "APP_ENVIRONMENT"
 	versionEnv        = "APP_VERSION"
+	nodeEnv           = "FLEET_NODE"
+	instanceEnv       = "PROFILING_INSTANCE"
 	userFileEnv       = "PYROSCOPE_BASIC_AUTH_USER_FILE"
 	passwordFileEnv   = "PYROSCOPE_BASIC_AUTH_PASSWORD_FILE"
 	userSecretEnv     = "PYROSCOPE_BASIC_AUTH_USER_SECRET"
@@ -49,12 +66,33 @@ var startProfiler = func(config pyroscope.Config) (StopFunc, error) {
 	return func() { _ = profiler.Stop() }, nil
 }
 
+// Option adjusts StartFromEnv. The environment always wins over an Option, so an
+// operator can still override what the caller passes.
+type Option func(*options)
+
+type options struct {
+	version string
+}
+
+// WithVersion supplies the service's own version, used for the "version" tag
+// when APP_VERSION is not set. A service already knows its version (the
+// /version endpoint answers it), so it need not also export APP_VERSION for
+// profiles to be comparable before and after a deploy.
+func WithVersion(version string) Option {
+	return func(o *options) { o.version = strings.TrimSpace(version) }
+}
+
 // StartFromEnv starts profiling for serviceName when
 // PYROSCOPE_SERVER_ADDRESS is configured. The endpoint is required to use
 // HTTPS, except for localhost development. Remote endpoints require separate
 // file-mounted basic-auth credentials. An unset endpoint is a no-op, which
 // keeps the same binary safe to deploy before profiling is enabled centrally.
-func StartFromEnv(serviceName string) (StopFunc, error) {
+//
+// Every profile is pushed with the tags environment, version, host and
+// instance, each only when it is known (see deploymentTags), so that one
+// service running on several servers can be viewed per server or as the sum of
+// them. host is the FLEET_NODE the fleet gives each replica.
+func StartFromEnv(serviceName string, opts ...Option) (StopFunc, error) {
 	address := strings.TrimSpace(os.Getenv(serverAddressEnv))
 	if address == "" {
 		return func() {}, nil
@@ -80,11 +118,14 @@ func StartFromEnv(serviceName string) (StopFunc, error) {
 		return nil, err
 	}
 
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	config, err := makeConfig(
 		serviceName,
 		address,
-		strings.TrimSpace(os.Getenv(environmentEnv)),
-		strings.TrimSpace(os.Getenv(versionEnv)),
+		deploymentTags(os.Getenv, o),
 		user,
 		password,
 		strings.TrimSpace(os.Getenv(uploadRateEnv)),
@@ -146,7 +187,7 @@ func loadBasicAuth(getenv func(string) string, getSecret func(string) (string, e
 	return user, password, nil
 }
 
-func makeConfig(serviceName, address, environment, version, user, password, uploadRate string) (pyroscope.Config, error) {
+func makeConfig(serviceName, address string, tags map[string]string, user, password, uploadRate string) (pyroscope.Config, error) {
 	if serviceName == "" || !validLabel(serviceName) {
 		return pyroscope.Config{}, fmt.Errorf("profiling: service name must be a non-empty stable identifier")
 	}
@@ -173,13 +214,6 @@ func makeConfig(serviceName, address, environment, version, user, password, uplo
 		}
 	}
 
-	tags := make(map[string]string, 2)
-	if environment != "" && validLabel(environment) {
-		tags["environment"] = environment
-	}
-	if version != "" && validLabel(version) {
-		tags["version"] = version
-	}
 	if len(tags) == 0 {
 		tags = nil
 	}
@@ -198,6 +232,42 @@ func makeConfig(serviceName, address, environment, version, user, password, uplo
 		},
 		Tags: tags,
 	}, nil
+}
+
+// deploymentTags returns the labels that tell one running copy of a service
+// from another. Each is added only when its value is known and valid, so a
+// service that does not set one is profiled exactly as before:
+//
+//   - environment: APP_ENVIRONMENT.
+//   - version: APP_VERSION, else the version the caller passed with WithVersion.
+//   - host: FLEET_NODE, the logical host (VM) a replica runs on, as the fleet
+//     renders it into the container. It is the same value the Fleet Graph writer
+//     sends as X-Fleet-Node, so a profile and a graph event of one replica agree.
+//     Only a lower-case DNS label is accepted; anything else is ignored rather
+//     than failing the profiler.
+//   - instance: PROFILING_INSTANCE, a stable name for one container when a
+//     service runs two copies on one host. It is never taken from the container
+//     id or hostname, which change on every redeploy and would make a new series
+//     each time.
+func deploymentTags(getenv func(string) string, o options) map[string]string {
+	tags := make(map[string]string, 4)
+	if v := strings.TrimSpace(getenv(environmentEnv)); v != "" && validLabel(v) {
+		tags["environment"] = v
+	}
+	version := strings.TrimSpace(getenv(versionEnv))
+	if version == "" {
+		version = o.version
+	}
+	if version != "" && validLabel(version) {
+		tags["version"] = version
+	}
+	if node := strings.ToLower(strings.TrimSpace(getenv(nodeEnv))); validNodeLabel(node) {
+		tags["host"] = node
+	}
+	if v := strings.TrimSpace(getenv(instanceEnv)); v != "" && validLabel(v) {
+		tags["instance"] = v
+	}
+	return tags
 }
 
 func readSecretFile(envName string) (string, error) {
@@ -234,6 +304,21 @@ func isLoopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// validNodeLabel reports whether value is a lower-case DNS label of at most 63
+// characters, the form FLEET_NODE has everywhere else in the fleet (the graph
+// package applies the same rule to the X-Fleet-Node header).
+func validNodeLabel(value string) bool {
+	if len(value) == 0 || len(value) > 63 || value[0] == '-' || value[len(value)-1] == '-' {
+		return false
+	}
+	for _, r := range value {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func validLabel(value string) bool {

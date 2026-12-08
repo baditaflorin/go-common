@@ -10,7 +10,7 @@ import (
 
 func TestServerStartProfilingUsesStablePublicServiceName(t *testing.T) {
 	started, stopped := "", 0
-	stop := startServerProfiling("go_company_size", func(serviceName string) (profiling.StopFunc, error) {
+	stop := startServerProfiling("go_company_size", "3.5.78", func(serviceName string, _ ...profiling.Option) (profiling.StopFunc, error) {
 		started = serviceName
 		return func() { stopped++ }, nil
 	})
@@ -25,12 +25,24 @@ func TestServerStartProfilingUsesStablePublicServiceName(t *testing.T) {
 
 func TestServerStartProfilingUsesExistingSlugWhenNoAliasIsNeeded(t *testing.T) {
 	started := ""
-	stop := startServerProfiling("analyze-headers", func(serviceName string) (profiling.StopFunc, error) {
+	stop := startServerProfiling("analyze-headers", "1.0.0", func(serviceName string, _ ...profiling.Option) (profiling.StopFunc, error) {
 		started = serviceName
 		return func() {}, nil
 	})
 	stop()
 	if started != "analyze-headers" {
 		t.Fatalf("profiling service name = %q, want analyze-headers", started)
+	}
+}
+
+func TestServerStartProfilingPassesTheServiceVersion(t *testing.T) {
+	applied := 0
+	stop := startServerProfiling("analyze-headers", "1.4.2", func(_ string, opts ...profiling.Option) (profiling.StopFunc, error) {
+		applied = len(opts)
+		return func() {}, nil
+	})
+	stop()
+	if applied != 1 {
+		t.Fatalf("profiling options passed = %d, want 1 (the service version)", applied)
 	}
 }

@@ -24,7 +24,7 @@ func TestMakeConfigRequiresStableIdentityAndSecureRemoteEndpoint(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := makeConfig(tt.service, tt.address, "prod", "1.2.3", tt.user, tt.password, "")
+			_, err := makeConfig(tt.service, tt.address, map[string]string{"environment": "prod", "version": "1.2.3"}, tt.user, tt.password, "")
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("makeConfig: %v", err)
@@ -39,7 +39,7 @@ func TestMakeConfigRequiresStableIdentityAndSecureRemoteEndpoint(t *testing.T) {
 }
 
 func TestMakeConfigBoundsUploadAndLimitsProfileSet(t *testing.T) {
-	cfg, err := makeConfig("catalog-api", "https://profiles.example.com", "prod", "1.2.3", "user", "pass", "20s")
+	cfg, err := makeConfig("catalog-api", "https://profiles.example.com", map[string]string{"environment": "prod", "version": "1.2.3"}, "user", "pass", "20s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +56,145 @@ func TestMakeConfigBoundsUploadAndLimitsProfileSet(t *testing.T) {
 		t.Fatalf("stable deployment tags missing: %#v", cfg.Tags)
 	}
 	for _, value := range []string{"1s", "61s", "not-a-duration"} {
-		if _, err := makeConfig("catalog-api", "https://profiles.example.com", "", "", "user", "pass", value); err == nil {
+		if _, err := makeConfig("catalog-api", "https://profiles.example.com", nil, "user", "pass", value); err == nil {
 			t.Errorf("upload rate %q accepted; want rejection", value)
 		}
+	}
+}
+
+func TestMakeConfigWithoutTagsSendsNone(t *testing.T) {
+	cfg, err := makeConfig("catalog-api", "https://profiles.example.com", map[string]string{}, "user", "pass", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tags != nil {
+		t.Fatalf("tags = %#v, want none", cfg.Tags)
+	}
+}
+
+func envOf(values map[string]string) func(string) string {
+	return func(name string) string { return values[name] }
+}
+
+func TestDeploymentTagsAreAddedOnlyWhenKnown(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		opts options
+		want map[string]string
+	}{
+		{name: "nothing set", want: map[string]string{}},
+		{
+			name: "a pooled replica",
+			env:  map[string]string{"FLEET_NODE": "infer-runtime", "APP_VERSION": "1.4.2", "APP_ENVIRONMENT": "prod"},
+			want: map[string]string{"host": "infer-runtime", "version": "1.4.2", "environment": "prod"},
+		},
+		{
+			name: "host from FLEET_NODE alone",
+			env:  map[string]string{"FLEET_NODE": "dockerhost"},
+			want: map[string]string{"host": "dockerhost"},
+		},
+		{
+			name: "FLEET_NODE is trimmed and lower-cased like the graph writer does",
+			env:  map[string]string{"FLEET_NODE": "  0MCP-runtime-general \n"},
+			want: map[string]string{"host": "0mcp-runtime-general"},
+		},
+		{
+			name: "invalid FLEET_NODE is ignored, never an error",
+			env:  map[string]string{"FLEET_NODE": "has spaces"},
+			want: map[string]string{},
+		},
+		{
+			name: "FLEET_NODE longer than a DNS label is ignored",
+			env:  map[string]string{"FLEET_NODE": strings.Repeat("a", 64)},
+			want: map[string]string{},
+		},
+		{
+			name: "FLEET_NODE with an edge hyphen or a dot is ignored",
+			env:  map[string]string{"FLEET_NODE": "-dockerhost"},
+			want: map[string]string{},
+		},
+		{
+			name: "version defaults to the one the caller passed",
+			opts: options{version: "3.5.78"},
+			want: map[string]string{"version": "3.5.78"},
+		},
+		{
+			name: "APP_VERSION wins over the caller's version",
+			env:  map[string]string{"APP_VERSION": "9.9.9"},
+			opts: options{version: "3.5.78"},
+			want: map[string]string{"version": "9.9.9"},
+		},
+		{
+			name: "a caller version that is not a valid label is left out",
+			opts: options{version: "v1.2.3+build 7"},
+			want: map[string]string{},
+		},
+		{
+			name: "instance is only the explicit PROFILING_INSTANCE",
+			env:  map[string]string{"PROFILING_INSTANCE": "go-company-size-b", "HOSTNAME": "3f9c1e2ab4d7"},
+			want: map[string]string{"instance": "go-company-size-b"},
+		},
+		{
+			name: "invalid instance is ignored",
+			env:  map[string]string{"PROFILING_INSTANCE": "a b"},
+			want: map[string]string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := deploymentTags(envOf(tt.env), tt.opts)
+			if len(got) != len(tt.want) {
+				t.Fatalf("tags = %#v, want %#v", got, tt.want)
+			}
+			for k, v := range tt.want {
+				if got[k] != v {
+					t.Fatalf("tags = %#v, want %#v", got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+func TestStartFromEnvPushesHostAndVersionTags(t *testing.T) {
+	processProfiler.Lock()
+	previousService, previousStop := processProfiler.serviceName, processProfiler.stop
+	processProfiler.serviceName, processProfiler.stop = "", nil
+	processProfiler.Unlock()
+	t.Cleanup(func() {
+		processProfiler.Lock()
+		processProfiler.serviceName, processProfiler.stop = previousService, previousStop
+		processProfiler.Unlock()
+	})
+
+	t.Setenv(serverAddressEnv, "http://127.0.0.1:4040")
+	t.Setenv(userFileEnv, "")
+	t.Setenv(passwordFileEnv, "")
+	t.Setenv(userSecretEnv, "")
+	t.Setenv(passwordSecretEnv, "")
+	t.Setenv(nodeEnv, "0own-runtime")
+	t.Setenv(versionEnv, "")
+	t.Setenv(environmentEnv, "")
+	t.Setenv(instanceEnv, "")
+
+	var got pyroscope.Config
+	previousStart := startProfiler
+	startProfiler = func(c pyroscope.Config) (StopFunc, error) {
+		got = c
+		return func() {}, nil
+	}
+	t.Cleanup(func() { startProfiler = previousStart })
+
+	stop, err := StartFromEnv("ad-density", WithVersion("2.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if got.ApplicationName != "ad-density" {
+		t.Fatalf("application name = %q", got.ApplicationName)
+	}
+	if got.Tags["host"] != "0own-runtime" || got.Tags["version"] != "2.0.1" || len(got.Tags) != 2 {
+		t.Fatalf("tags = %#v, want host=0own-runtime and version=2.0.1 only", got.Tags)
 	}
 }
 

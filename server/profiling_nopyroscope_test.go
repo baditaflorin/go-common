@@ -14,7 +14,7 @@ import (
 func TestStartProfilingSaysItCannotWhenAskedTo(t *testing.T) {
 	t.Setenv("PYROSCOPE_SERVER_ADDRESS", "https://pyroscope.example")
 	buf := captureLog(t)
-	stop := startProfiling("go_company_size")
+	stop := startProfiling("go_company_size", "1.0.0")
 	stop()
 	if !strings.Contains(buf.String(), "gocommon_nopyroscope") {
 		t.Fatalf("log = %q; want a line naming the tag", buf.String())
@@ -24,7 +24,7 @@ func TestStartProfilingSaysItCannotWhenAskedTo(t *testing.T) {
 func TestStartProfilingIsSilentWhenNotAskedTo(t *testing.T) {
 	t.Setenv("PYROSCOPE_SERVER_ADDRESS", "")
 	buf := captureLog(t)
-	startProfiling("go_company_size")()
+	startProfiling("go_company_size", "1.0.0")()
 	if buf.Len() != 0 {
 		t.Fatalf("log = %q; want nothing", buf.String())
 	}
