@@ -190,7 +190,7 @@ func (s *Server) Start() error {
 	if err := s.validateRoutes(); err != nil {
 		return err
 	}
-	stopProfiling := startProfiling(s.Config.AppName)
+	stopProfiling := startProfiling(s.Config.AppName, s.Config.Version)
 	defer stopProfiling()
 	defer s.shutdownTelemetry()
 	addr := ":" + s.Config.Port
