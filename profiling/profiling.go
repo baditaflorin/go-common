@@ -66,8 +66,8 @@ var startProfiler = func(config pyroscope.Config) (StopFunc, error) {
 	return func() { _ = profiler.Stop() }, nil
 }
 
-// Option adjusts StartFromEnv. The environment always wins over an Option, so an
-// operator can still override what the caller passes.
+// Option adjusts StartFromEnvWithOptions. The environment always wins over an
+// Option, so an operator can still override what the caller passes.
 type Option func(*options)
 
 type options struct {
@@ -92,7 +92,14 @@ func WithVersion(version string) Option {
 // instance, each only when it is known (see deploymentTags), so that one
 // service running on several servers can be viewed per server or as the sum of
 // them. host is the FLEET_NODE the fleet gives each replica.
-func StartFromEnv(serviceName string, opts ...Option) (StopFunc, error) {
+func StartFromEnv(serviceName string) (StopFunc, error) {
+	return StartFromEnvWithOptions(serviceName)
+}
+
+// StartFromEnvWithOptions is StartFromEnv with options, for a caller that knows
+// more than the environment does (WithVersion). The environment always wins over
+// an Option.
+func StartFromEnvWithOptions(serviceName string, opts ...Option) (StopFunc, error) {
 	address := strings.TrimSpace(os.Getenv(serverAddressEnv))
 	if address == "" {
 		return func() {}, nil

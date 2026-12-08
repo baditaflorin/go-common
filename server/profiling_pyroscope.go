@@ -16,7 +16,7 @@ import (
 // when APP_VERSION is not set, so every service can be compared before and after
 // a deploy without each one exporting the variable.
 func startProfiling(appName, version string) func() {
-	return startServerProfiling(appName, version, profiling.StartFromEnv)
+	return startServerProfiling(appName, version, profiling.StartFromEnvWithOptions)
 }
 
 func startServerProfiling(appName, version string, start func(string, ...profiling.Option) (profiling.StopFunc, error)) profiling.StopFunc {

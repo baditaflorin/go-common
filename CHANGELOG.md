@@ -5,11 +5,11 @@
 ### Added
 
 - `profiling` tags every profile with `host` (from `FLEET_NODE`, the logical host the fleet already renders into each pool replica and the Graph writer sends as `X-Fleet-Node`) and `instance` (from the opt-in `PROFILING_INSTANCE`; never the container id or hostname, which change on every redeploy). Replicas of one service on several servers were merged into one flame graph because they pushed under identical labels; they can now be viewed per server (`{service_name="x",host="dockerhost"}`) or as the sum (`{service_name="x"}`). A tag is added only when its value is known and valid (`host` must be a lower-case DNS label, as in the graph package), so a service without `FLEET_NODE` is profiled exactly as before and an invalid value is ignored, never an error.
-- `profiling.WithVersion` and `profiling.Option`: `StartFromEnv(name, opts...)` keeps its call form. `server.Start` passes the service's own `Config.Version`, so the `version` tag no longer needs `APP_VERSION` (only 4 of 113 profiled services exported it). `APP_VERSION` still wins when set.
+- `profiling.StartFromEnvWithOptions`, `profiling.Option` and `profiling.WithVersion`. `StartFromEnv(name)` keeps its signature and calls it. `server.Start` passes the service's own `Config.Version`, so the `version` tag no longer needs `APP_VERSION` (only 4 of 113 profiled services exported it). `APP_VERSION` still wins when set.
 
 ### Changed
 
-- `StartFromEnv` is variadic; `makeConfig` takes the tag map instead of environment and version strings (unexported). No behaviour change when `FLEET_NODE`, `PROFILING_INSTANCE` and a service version are all absent, except that `server.Start` now also sends `version`.
+- Unexported only: `makeConfig` takes the tag map instead of environment and version strings, and `server.startProfiling` takes the version. No exported API changes. With `FLEET_NODE`, `PROFILING_INSTANCE` and a service version all absent the tag set is empty, as before; `server.Start` now also sends `version`.
 
 ## [0.141.9] - 2026-12-06
 

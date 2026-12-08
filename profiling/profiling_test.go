@@ -185,7 +185,7 @@ func TestStartFromEnvPushesHostAndVersionTags(t *testing.T) {
 	}
 	t.Cleanup(func() { startProfiler = previousStart })
 
-	stop, err := StartFromEnv("ad-density", WithVersion("2.0.1"))
+	stop, err := StartFromEnvWithOptions("ad-density", WithVersion("2.0.1"))
 	if err != nil {
 		t.Fatal(err)
 	}
