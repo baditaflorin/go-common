@@ -543,12 +543,15 @@ func webshareMultiCase() harnessCase {
 				PoolID: fmt.Sprintf("pool-%d", i), AccountID: fmt.Sprintf("account-%d", i), Class: class, Default: i == 0,
 			},
 			RefreshSuccesses: 1, RefreshFailures: 1,
+			Bandwidth: proxysupplier.WebshareBandwidth{Known: true, UsedBytes: 1, LimitBytes: 2, HasSample: true, SampleAgeSeconds: 1},
 		}
 	}
 	return newCase("webshare_multi", []string{"NewWebshareMultiCollectors"}, []string{
 		"proxysupplier_webshare_pool_default", "proxysupplier_webshare_pool_size", "proxysupplier_webshare_pool_eligible", "proxysupplier_webshare_pool_in_cooldown",
 		"proxysupplier_webshare_pool_refresh_total", "proxysupplier_webshare_pool_refresh_consecutive_failures",
 		"proxysupplier_webshare_pool_last_refresh_age_seconds",
+		"proxysupplier_webshare_pool_bandwidth_used_bytes", "proxysupplier_webshare_pool_bandwidth_limit_bytes",
+		"proxysupplier_webshare_pool_bandwidth_sample_age_seconds",
 	}, func(reg prometheus.Registerer) *WebshareMultiCollectors {
 		return NewWebshareMultiCollectors(webshareMultiHarnessSupplier{states: states}, reg)
 	}, nil)

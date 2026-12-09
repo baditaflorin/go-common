@@ -419,6 +419,11 @@ type WebsharePoolState struct {
 	RefreshFailures            uint64
 	ConsecutiveRefreshFailures int
 	LastRefreshAgeSeconds      float64
+
+	// Bandwidth is the quota reading of the pool's plan (used and allowed bytes in the current
+	// term). Its zero value, "not known", is what a supplier without quota polling reports; see
+	// WebshareBandwidth and docs/webshare-multi-pools.md.
+	Bandwidth WebshareBandwidth
 }
 
 // WebsharePoolsSnapshot returns a per-pool snapshot for webshare_multi, or an
@@ -438,7 +443,8 @@ func websharePoolsSnapshot(m *webshareMultiSupplier) []WebsharePoolState {
 	if m == nil {
 		return nil
 	}
-	now := time.Now().UnixNano()
+	nowTime := time.Now()
+	now := nowTime.UnixNano()
 	result := make([]WebsharePoolState, 0, len(m.pools))
 	for _, p := range m.pools {
 		state := p.supplier.poolSnapshot(now)
@@ -450,6 +456,7 @@ func websharePoolsSnapshot(m *webshareMultiSupplier) []WebsharePoolState {
 			RefreshSuccesses: state.RefreshSuccesses, RefreshFailures: state.RefreshFailures,
 			ConsecutiveRefreshFailures: state.ConsecutiveRefreshFailures,
 			LastRefreshAgeSeconds:      state.LastRefreshAgeSeconds,
+			Bandwidth:                  p.supplier.bandwidthSnapshot(nowTime),
 		})
 	}
 	return result

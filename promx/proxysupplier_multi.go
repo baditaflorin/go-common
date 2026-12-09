@@ -18,11 +18,22 @@ import (
 //	proxysupplier_webshare_pool_refresh_total{service,pool,account,class,result}
 //	proxysupplier_webshare_pool_refresh_consecutive_failures{service,pool,account,class}
 //	proxysupplier_webshare_pool_last_refresh_age_seconds{service,pool,account,class}
+//	proxysupplier_webshare_pool_bandwidth_used_bytes{service,pool,account,class}
+//	proxysupplier_webshare_pool_bandwidth_limit_bytes{service,pool,account,class}
+//	proxysupplier_webshare_pool_bandwidth_sample_age_seconds{service,pool,account,class}
+//
+// The three bandwidth gauges are the quota of the pool's plan, read from the Webshare account
+// API (see proxysupplier.WebshareBandwidth). A series is ABSENT, never zero, while the reading
+// cannot be trusted: used and limit while the plan is not active, its limit is 0 or the sample is
+// stale; the sample age while there is no sample or the plan is not active or has no limit. Across
+// replicas use max by (pool): every replica reads the same account figure, and the freshest
+// replica's is the highest used.
 type WebshareMultiCollectors struct {
 	service                                             string
 	supplier                                            proxysupplier.Supplier
 	poolDefault, poolSize, poolEligible, poolInCooldown *prometheus.Desc
 	refreshTotal, refreshConsecutive, refreshAge        *prometheus.Desc
+	bandwidthUsed, bandwidthLimit, bandwidthAge         *prometheus.Desc
 	network                                             webshareNetworkDescs
 }
 
@@ -42,7 +53,13 @@ func NewWebshareMultiCollectors(supplier proxysupplier.Supplier, reg prometheus.
 		refreshTotal:       prometheus.NewDesc("proxysupplier_webshare_pool_refresh_total", "Catalog refreshes by result for a named Webshare pool.", []string{"service", "pool", "account", "class", "result"}, nil),
 		refreshConsecutive: prometheus.NewDesc("proxysupplier_webshare_pool_refresh_consecutive_failures", "Catalog refresh failures in a row for a named Webshare pool.", labels, nil),
 		refreshAge:         prometheus.NewDesc("proxysupplier_webshare_pool_last_refresh_age_seconds", "Seconds since a named Webshare pool last refreshed successfully; -1 means never.", labels, nil),
-		network:            newWebshareNetworkDescs(),
+		bandwidthUsed: prometheus.NewDesc("proxysupplier_webshare_pool_bandwidth_used_bytes",
+			"Bytes of bandwidth used in the current renewal term by the plan of a named Webshare pool (Webshare /stats/aggregate/ bandwidth_total). It counts the whole account's traffic on that plan, not only this service's. Absent while the plan is not active, its limit is 0 or the sample is stale; never 0 for unknown.", labels, nil),
+		bandwidthLimit: prometheus.NewDesc("proxysupplier_webshare_pool_bandwidth_limit_bytes",
+			"Bandwidth the plan of a named Webshare pool allows per renewal term, in bytes: Webshare's bandwidth_limit read as GB = 1e9 bytes (whether Webshare means GB or GiB is unconfirmed; GiB would be 7.4% more). Absent while the plan is not active, its limit is 0 or the sample is stale.", labels, nil),
+		bandwidthAge: prometheus.NewDesc("proxysupplier_webshare_pool_bandwidth_sample_age_seconds",
+			"Seconds since the used-bandwidth sample of a named Webshare pool was read. It keeps growing while polls fail, after used and limit have disappeared (about 6 minutes). Absent until the first sample and while the plan is not active or has no limit.", labels, nil),
+		network: newWebshareNetworkDescs(),
 	}
 	reg.MustRegister(c)
 	return c
@@ -56,6 +73,9 @@ func (c *WebshareMultiCollectors) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.refreshTotal
 	ch <- c.refreshConsecutive
 	ch <- c.refreshAge
+	ch <- c.bandwidthUsed
+	ch <- c.bandwidthLimit
+	ch <- c.bandwidthAge
 	c.network.describe(ch)
 }
 
@@ -72,6 +92,13 @@ func (c *WebshareMultiCollectors) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.refreshTotal, prometheus.CounterValue, float64(state.RefreshFailures), append(labels, "error")...)
 		ch <- prometheus.MustNewConstMetric(c.refreshConsecutive, prometheus.GaugeValue, float64(state.ConsecutiveRefreshFailures), labels...)
 		ch <- prometheus.MustNewConstMetric(c.refreshAge, prometheus.GaugeValue, state.LastRefreshAgeSeconds, labels...)
+		if bw := state.Bandwidth; bw.Known {
+			ch <- prometheus.MustNewConstMetric(c.bandwidthUsed, prometheus.GaugeValue, bw.UsedBytes, labels...)
+			ch <- prometheus.MustNewConstMetric(c.bandwidthLimit, prometheus.GaugeValue, bw.LimitBytes, labels...)
+		}
+		if bw := state.Bandwidth; bw.HasSample {
+			ch <- prometheus.MustNewConstMetric(c.bandwidthAge, prometheus.GaugeValue, bw.SampleAgeSeconds, labels...)
+		}
 	}
 	c.network.collect(ch, c.service, proxysupplier.WebshareNetworkSnapshotFor(c.supplier))
 }

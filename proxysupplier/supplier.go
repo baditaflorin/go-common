@@ -41,6 +41,9 @@
 //     contents are read only from the referenced files. The compatibility
 //     ProxyURL method selects DC pools only. Call WebsharePoolSelector for an
 //     explicit class or named-pool selection, including residential pools.
+//     Each pool also reads its plan's bandwidth quota from the Webshare account
+//     API (WebshareQuotaPoll, on from EnvConfig unless WEBSHARE_QUOTA_POLL=off) and
+//     reports it in WebsharePoolState.Bandwidth; see docs/webshare-multi-pools.md.
 //   - "none" / ""     — direct connection (default)
 //
 // For explicit per-request provider routing, set PROXY_ROUTING_FILE and use
@@ -374,6 +377,13 @@ type Config struct {
 	// EnvConfig fills it from WEBSHARE_PACING_PER_IP_RATE,
 	// WEBSHARE_PACING_MIN_ASN_RATE and WEBSHARE_PACING_BURST.
 	WebsharePacing WebsharePacing
+
+	// WebshareQuotaPoll makes webshare_multi read each pool's bandwidth quota from the Webshare
+	// account API (used bytes about every 60 to 120 s per pool, plan limits about every 10 minutes
+	// per account) so the pool gauges can say how much of the plan is left. It is read-only and
+	// changes no selection. The zero value leaves it off, so a Config built by hand polls nothing;
+	// EnvConfig turns it on unless WEBSHARE_QUOTA_POLL is off, false, 0, no or disabled.
+	WebshareQuotaPoll bool
 }
 
 // EnvConfig builds a Config by reading the canonical fleet env vars.
@@ -399,7 +409,17 @@ func EnvConfig() Config {
 		WebsharePoolsFile:     os.Getenv("WEBSHARE_POOLS_FILE"),
 		WebshareDefaultPoolID: strings.TrimSpace(os.Getenv("WEBSHARE_DEFAULT_POOL_ID")),
 		WebsharePacing:        WebsharePacingFromEnv(),
+		WebshareQuotaPoll:     webshareQuotaPollFromEnv(),
 	}
+}
+
+// webshareQuotaPollFromEnv is on unless WEBSHARE_QUOTA_POLL says otherwise.
+func webshareQuotaPollFromEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("WEBSHARE_QUOTA_POLL"))) {
+	case "off", "false", "0", "no", "disabled":
+		return false
+	}
+	return true
 }
 
 func firstNonEmpty(values ...string) string {
