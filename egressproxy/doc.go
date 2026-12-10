@@ -1,7 +1,7 @@
-// Package egressproxy is a credential-injecting forward proxy. It defaults to
-// an ephemeral loopback listener for browser integrations. A private shared
-// listener can be configured for services that need a common outbound proxy;
-// every non-loopback listener requires client Basic authentication.
+// Package egressproxy is a credential-injecting forward proxy with authenticated
+// shared-listener support. It defaults to an ephemeral loopback listener for
+// browser integrations; every non-loopback listener requires client Basic
+// authentication.
 //
 // # Why this exists
 //
@@ -33,7 +33,7 @@
 // only makes Start refuse a nil Supplier; it does not open a direct path.
 // Destinations that must be reached without the proxy (fleet-internal hosts,
 // see egress.Direct) belong in the browser's --proxy-bypass-list, not here.
-
+//
 // # Shared listener
 //
 // Start defaults to 127.0.0.1:0. Set EGRESSPROXY_LISTEN_ADDR to expose a
