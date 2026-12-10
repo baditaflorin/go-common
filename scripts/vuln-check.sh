@@ -9,7 +9,8 @@
 # plain `govulncheck ./...` would be red from day one while a fix is blocked, and
 # a gate that is always red is ignored; the allowlist keeps it meaningful.
 #
-# Run it with a SUPPORTED Go toolchain (CI uses golang:1.26). On an out-of-support
+# Run it with a SUPPORTED Go toolchain (CI uses the exact patch pinned in
+# .woodpecker.yml). On an out-of-support
 # one, standard-library findings with no fix drown out the module findings that
 # are go-common's own to fix. VULN_ALLOWLIST overrides the allowlist path.
 set -euo pipefail
