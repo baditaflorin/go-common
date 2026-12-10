@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.141.11] - 2026-12-11
+
+### Added
+
+- `egressproxy.StartWithListener` lets a service share one TCP listener between the guarded egress proxy and another handler. Non-loopback listeners require separate client Basic credentials and reject unauthenticated requests with 407 before target checks or upstream dials; the default remains an ephemeral loopback listener. HTTP and CONNECT auth, listener ownership, and startup validation are covered by tests.
+
 ## [0.141.10] - 2026-12-08
 
 ### Added
