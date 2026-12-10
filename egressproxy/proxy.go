@@ -3,13 +3,17 @@ package egressproxy
 import (
 	"bufio"
 	"context"
+	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -42,8 +46,9 @@ type Proxy struct {
 	closeOnce sync.Once
 }
 
-// Start listens on 127.0.0.1 on an ephemeral port and serves until ctx is
-// cancelled or Close is called. It never listens on any other interface.
+// Start listens on Config.ListenAddr and serves until ctx is cancelled or
+// Close is called. The default is an ephemeral loopback listener. A
+// non-loopback listener requires HTTP proxy Basic authentication.
 func Start(ctx context.Context, cfg Config) (*Proxy, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -52,13 +57,42 @@ func Start(ctx context.Context, cfg Config) (*Proxy, error) {
 		return nil, ErrNoSupplier
 	}
 	cfg = cfg.withDefaults()
-	m, err := newMetrics(cfg.Registerer)
-	if err != nil {
+	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return nil, fmt.Errorf("egressproxy: listen: %w", err)
+	}
+	return StartWithListener(ctx, cfg, ln)
+}
+
+// StartWithListener serves connections accepted from ln. It takes ownership
+// of ln and closes it when the proxy stops. This lets a caller share one
+// externally managed TCP port between egressproxy and another protocol
+// handler, while preserving the same auth, guard, limits, and metrics.
+func StartWithListener(ctx context.Context, cfg Config, ln net.Listener) (*Proxy, error) {
+	if ln == nil {
+		return nil, errors.New("egressproxy: listener is required")
+	}
+	if err := ctx.Err(); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	if cfg.RequireUpstream && cfg.Supplier == nil && cfg.RouteSelection == nil {
+		_ = ln.Close()
+		return nil, ErrNoSupplier
+	}
+	cfg = cfg.withDefaults()
+	cfg.ListenAddr = ln.Addr().String()
+	if err := cfg.validate(); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	m, err := newMetrics(cfg.Registerer)
+	if err != nil {
+		_ = ln.Close()
+		return nil, err
 	}
 	p := &Proxy{
 		cfg:      cfg,
@@ -80,15 +114,46 @@ func Start(ctx context.Context, cfg Config) (*Proxy, error) {
 	p.mu.Lock()
 	p.stop = stop
 	p.mu.Unlock()
-	p.log.Info("egress proxy listening", "addr", p.addr)
+	p.log.Info("egress proxy listening", "addr", p.addr, "client_auth", cfg.ClientUsername != "")
 	return p, nil
 }
 
-// Addr returns the listen address, "127.0.0.1:PORT".
+// Addr returns the listener's host:port.
 func (p *Proxy) Addr() string { return p.addr }
 
-// URL returns the proxy URL to hand to a browser, "http://127.0.0.1:PORT".
+// URL returns the unauthenticated proxy URL. If client authentication is
+// configured, consumers must add their credentials separately.
 func (p *Proxy) URL() string { return "http://" + p.addr }
+
+// URLWithAuth returns a proxy URL containing the configured client
+// credentials. Treat the result as a secret and never log or expose it.
+func (p *Proxy) URLWithAuth() string {
+	u := &url.URL{Scheme: "http", Host: p.addr}
+	if p.cfg.ClientUsername != "" {
+		u.User = url.UserPassword(p.cfg.ClientUsername, p.cfg.ClientPassword)
+	}
+	return u.String()
+}
+
+func (p *Proxy) clientAuthorized(req *http.Request) bool {
+	if p.cfg.ClientUsername == "" {
+		return true
+	}
+	scheme, encoded, ok := strings.Cut(strings.TrimSpace(req.Header.Get("Proxy-Authorization")), " ")
+	if !ok || !strings.EqualFold(scheme, "Basic") {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+	if err != nil {
+		return false
+	}
+	username, password, ok := strings.Cut(string(decoded), ":")
+	if !ok {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(username), []byte(p.cfg.ClientUsername)) == 1 &&
+		subtle.ConstantTimeCompare([]byte(password), []byte(p.cfg.ClientPassword)) == 1
+}
 
 // Close stops accepting, closes every open connection and tunnel and waits for
 // the handlers to finish. It is safe to call more than once.
@@ -345,6 +410,17 @@ func (s *session) serve() {
 			}
 			return
 		}
+		if !s.p.clientAuthorized(req) {
+			kind := kindUnknown
+			if req.Method == http.MethodConnect {
+				kind = kindConnect
+			} else if req.URL != nil && req.URL.IsAbs() {
+				kind = kindHTTP
+			}
+			s.p.m.result(kind, resClientAuthFailed)
+			s.replyProxyAuthRequired()
+			return
+		}
 		switch {
 		case req.Method == http.MethodConnect:
 			s.handleConnect(req)
@@ -366,6 +442,18 @@ func (s *session) serve() {
 func (s *session) reply(status int, msg string) {
 	_ = s.raw.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	_, _ = io.WriteString(s.client, errorResponse(status, msg))
+	_ = s.raw.SetWriteDeadline(time.Time{})
+}
+
+func (s *session) replyProxyAuthRequired() {
+	const body = "egress proxy: proxy authentication required\n"
+	response := "HTTP/1.1 407 Proxy Authentication Required\r\n" +
+		"Proxy-Authenticate: Basic realm=\"egressproxy\"\r\n" +
+		"Content-Type: text/plain; charset=utf-8\r\n" +
+		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n" +
+		"Connection: close\r\n\r\n" + body
+	_ = s.raw.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_, _ = io.WriteString(s.client, response)
 	_ = s.raw.SetWriteDeadline(time.Time{})
 }
 

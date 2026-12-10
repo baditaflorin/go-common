@@ -28,6 +28,9 @@ const (
 
 // Environment variables read by ConfigFromEnv.
 const (
+	EnvListenAddr        = "EGRESSPROXY_LISTEN_ADDR"
+	EnvClientUsername    = "EGRESSPROXY_CLIENT_USERNAME"
+	EnvClientPassword    = "EGRESSPROXY_CLIENT_PASSWORD"
 	EnvMaxConns          = "EGRESSPROXY_MAX_CONNS"
 	EnvDialTimeout       = "EGRESSPROXY_DIAL_TIMEOUT"
 	EnvIdleTimeout       = "EGRESSPROXY_IDLE_TIMEOUT"
@@ -65,6 +68,17 @@ type Guard func(ctx context.Context, host, port string) error
 // each field). Durations and counts that cannot be zero (MaxConns, the
 // timeouts, the guard cache) fall back to the defaults when they are <= 0.
 type Config struct {
+	// ListenAddr selects the local listener address. The default is
+	// 127.0.0.1:0, preserving the original private, ephemeral listener. Binding
+	// outside loopback requires ClientUsername and ClientPassword.
+	ListenAddr string
+
+	// ClientUsername and ClientPassword authenticate consumers of a
+	// non-loopback listener using HTTP proxy Basic authentication. They are
+	// never logged or forwarded upstream. Both must be set together.
+	ClientUsername string
+	ClientPassword string
+
 	// Supplier picks the upstream proxy per connection or request. It is the
 	// only way out: there is no direct path to a target in this package.
 	Supplier proxysupplier.Supplier
@@ -165,12 +179,19 @@ var (
 	// ErrNoSupplier is returned by Start when RequireUpstream is set and
 	// Config.Supplier is nil.
 	ErrNoSupplier = errors.New("egressproxy: RequireUpstream is set but Config.Supplier is nil")
+	// ErrClientAuthRequired is returned when a non-loopback listener is
+	// configured without client credentials.
+	ErrClientAuthRequired = errors.New("egressproxy: non-loopback listener requires client authentication")
+	// ErrInvalidClientAuthConfig is returned when client credentials are
+	// incomplete or cannot be represented in Basic authentication.
+	ErrInvalidClientAuthConfig = errors.New("egressproxy: invalid client authentication configuration")
 )
 
 // DefaultConfig returns the documented defaults with RequireUpstream set. The
 // caller still has to set Supplier.
 func DefaultConfig() Config {
 	return Config{
+		ListenAddr:        "127.0.0.1:0",
 		RequireUpstream:   true,
 		GuardCacheTTL:     DefaultGuardCacheTTL,
 		GuardCacheSize:    DefaultGuardCacheSize,
@@ -186,6 +207,9 @@ func DefaultConfig() Config {
 // does not set Supplier, Guard, KeyFunc, Registerer or Logger. A value that
 // does not parse (or is out of range) is ignored and the default stays.
 //
+//	EGRESSPROXY_LISTEN_ADDR           tcp address; defaults to 127.0.0.1:0
+//	EGRESSPROXY_CLIENT_USERNAME       Basic-auth username for proxy clients
+//	EGRESSPROXY_CLIENT_PASSWORD       Basic-auth password for proxy clients
 //	EGRESSPROXY_MAX_CONNS             integer > 0
 //	EGRESSPROXY_DIAL_TIMEOUT          duration (10s)
 //	EGRESSPROXY_IDLE_TIMEOUT          duration (60s)
@@ -196,6 +220,11 @@ func DefaultConfig() Config {
 //	EGRESSPROXY_GUARD_CACHE_TTL       duration (30s)
 func ConfigFromEnv() Config {
 	cfg := DefaultConfig()
+	if v := strings.TrimSpace(os.Getenv(EnvListenAddr)); v != "" {
+		cfg.ListenAddr = v
+	}
+	cfg.ClientUsername = os.Getenv(EnvClientUsername)
+	cfg.ClientPassword = os.Getenv(EnvClientPassword)
 	if v, ok := envInt(EnvMaxConns); ok && v > 0 {
 		cfg.MaxConns = int(v)
 	}
@@ -225,6 +254,9 @@ func ConfigFromEnv() Config {
 
 // withDefaults fills the fields that cannot sensibly be zero.
 func (c Config) withDefaults() Config {
+	if strings.TrimSpace(c.ListenAddr) == "" {
+		c.ListenAddr = "127.0.0.1:0"
+	}
 	if c.MaxConns <= 0 {
 		c.MaxConns = DefaultMaxConns
 	}
@@ -256,6 +288,24 @@ func (c Config) withDefaults() Config {
 		c.Now = time.Now
 	}
 	return c
+}
+
+func (c Config) validate() error {
+	usernameSet := c.ClientUsername != ""
+	passwordSet := c.ClientPassword != ""
+	if usernameSet != passwordSet || strings.Contains(c.ClientUsername, ":") {
+		return ErrInvalidClientAuthConfig
+	}
+	if _, _, err := net.SplitHostPort(c.ListenAddr); err != nil {
+		return errors.New("egressproxy: invalid listen address")
+	}
+	host, _, _ := net.SplitHostPort(c.ListenAddr)
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	loopback := ip != nil && ip.IsLoopback()
+	if !loopback && !usernameSet {
+		return ErrClientAuthRequired
+	}
+	return nil
 }
 
 func envInt(name string) (int64, bool) {

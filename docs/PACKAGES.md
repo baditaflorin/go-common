@@ -33,7 +33,7 @@
 | [`deploymentlease`](../deploymentlease/) | The shared fail-closed client for the Fleet Deployment Authority's mTLS authorization and target-lease API. |
 | [`durablequeue`](../durablequeue/) | Provides a scoped client for the durable work queue. |
 | [`egress`](../egress/) | Decides whether an outbound request goes through the environment's egress proxy (HTTP_PROXY / HTTPS_PROXY / NO_PROXY). |
-| [`egressproxy`](../egressproxy/) | A credential-injecting forward proxy that listens on loopback only, so a browser that cannot authenticate to an upstream proxy can still be forced through one. |
+| [`egressproxy`](../egressproxy/) | A credential-injecting forward proxy with authenticated shared-listener support. |
 | [`env`](../env/) | Provides typed, zero-dependency helpers for reading environment variables with defaults, required-or-fatal semantics, and common Go types (bool, int, duration, slice). |
 | [`errors`](../errors/) | Defines a typed Error value that carries an HTTP status code, a stable machine-readable error code, a human message, and an optional cause. |
 | [`fleetfetch`](../fleetfetch/) | The canonical caller-side client for go-infrastructure-fetch-cache.0exec.com — the fleet-wide HTTP fetch cache. |
