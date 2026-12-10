@@ -6,6 +6,10 @@
 
 - `egressproxy.StartWithListener` lets a service share one TCP listener between the guarded egress proxy and another handler. Non-loopback listeners require separate client Basic credentials and reject unauthenticated requests with 407 before target checks or upstream dials; the default remains an ephemeral loopback listener. HTTP and CONNECT auth, listener ownership, and startup validation are covered by tests.
 
+### Fixed
+
+- Update `golang.org/x/net` to v0.64.0 to clear govulncheck's reachable GO-2026-7052 report in the dependency graph.
+
 ## [0.141.10] - 2026-12-08
 
 ### Added
