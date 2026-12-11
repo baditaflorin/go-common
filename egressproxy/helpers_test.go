@@ -442,6 +442,10 @@ func startProxy(t *testing.T, mutate func(*Config)) *testProxy {
 // connectVia opens a CONNECT tunnel through the proxy and returns the
 // connection, the response and the reader that holds any buffered bytes.
 func connectVia(t *testing.T, proxyAddr, target string) (net.Conn, *http.Response, *bufio.Reader) {
+	return connectViaBasicAuth(t, proxyAddr, target, "", "")
+}
+
+func connectViaBasicAuth(t *testing.T, proxyAddr, target, username, password string) (net.Conn, *http.Response, *bufio.Reader) {
 	t.Helper()
 	c, err := net.DialTimeout("tcp", proxyAddr, 2*time.Second)
 	if err != nil {
@@ -449,7 +453,12 @@ func connectVia(t *testing.T, proxyAddr, target string) (net.Conn, *http.Respons
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target)
+	if username == "" {
+		fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target)
+	} else {
+		credentials := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+		fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: Basic %s\r\n\r\n", target, target, credentials)
+	}
 	br := bufio.NewReader(c)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 	if err != nil {

@@ -39,11 +39,126 @@ func TestStartListensOnLoopbackOnly(t *testing.T) {
 	}
 }
 
+func TestStartWithListenerUsesCallerListener(t *testing.T) {
+	up := newFakeUpstream(t, "", "")
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	cfg.Supplier = newSupplier(up.url())
+	cfg.Guard = allowAll
+	cfg.Registerer = prometheus.NewRegistry()
+	p, err := StartWithListener(context.Background(), cfg, ln)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	if p.Addr() != ln.Addr().String() {
+		t.Fatalf("Addr = %q, want caller listener %q", p.Addr(), ln.Addr())
+	}
+}
+
+func TestStartWithListenerRejectsUnauthenticatedNonLoopback(t *testing.T) {
+	ln, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	cfg.Supplier = newSupplier("http://127.0.0.1:8080")
+	cfg.Registerer = prometheus.NewRegistry()
+	if _, err := StartWithListener(context.Background(), cfg, ln); !errors.Is(err, ErrClientAuthRequired) {
+		t.Fatalf("StartWithListener without client auth = %v, want ErrClientAuthRequired", err)
+	}
+	if _, err := ln.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("listener after rejected start = %v, want net.ErrClosed", err)
+	}
+}
+
 func TestStartRequireUpstreamWithoutSupplier(t *testing.T) {
 	cfg := DefaultConfig()
 	_, err := Start(context.Background(), cfg)
 	if !errors.Is(err, ErrNoSupplier) {
 		t.Fatalf("Start without Supplier = %v, want ErrNoSupplier", err)
+	}
+}
+
+func TestNonLoopbackListenerRequiresClientAuth(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.ListenAddr = "0.0.0.0:3128"
+	if err := cfg.validate(); !errors.Is(err, ErrClientAuthRequired) {
+		t.Fatalf("validate without client auth = %v, want ErrClientAuthRequired", err)
+	}
+	cfg.ClientUsername = "fleet-client"
+	cfg.ClientPassword = "private-test-password"
+	if err := cfg.validate(); err != nil {
+		t.Fatalf("validate with client auth = %v, want nil", err)
+	}
+	cfg.ClientPassword = ""
+	if err := cfg.validate(); !errors.Is(err, ErrInvalidClientAuthConfig) {
+		t.Fatalf("validate partial client auth = %v, want ErrInvalidClientAuthConfig", err)
+	}
+}
+
+func TestClientAuthProtectsHTTPAndConnect(t *testing.T) {
+	up := newFakeUpstream(t, fakeUser, fakePass)
+	echo := newEchoServer(t)
+	const clientUser, clientPass = "domain-scope", "separate-internal-secret"
+	p := startProxy(t, func(c *Config) {
+		c.Supplier = newSupplier(up.url())
+		c.ClientUsername = clientUser
+		c.ClientPassword = clientPass
+	})
+
+	unauthenticated := proxyClient(t, p.Proxy)
+	resp, err := unauthenticated.Get("http://origin.invalid/unauthenticated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusProxyAuthRequired || resp.Header.Get("Proxy-Authenticate") == "" {
+		t.Fatalf("unauthenticated HTTP status/header = %d/%q, want 407 and Proxy-Authenticate", resp.StatusCode, resp.Header.Get("Proxy-Authenticate"))
+	}
+
+	_, connectResp, _ := connectVia(t, p.Addr(), echo.addr())
+	if connectResp.StatusCode != http.StatusProxyAuthRequired || connectResp.Header.Get("Proxy-Authenticate") == "" {
+		t.Fatalf("unauthenticated CONNECT status/header = %d/%q, want 407 and Proxy-Authenticate", connectResp.StatusCode, connectResp.Header.Get("Proxy-Authenticate"))
+	}
+	if len(up.targets()) != 0 || echo.accepts.Load() != 0 {
+		t.Fatal("unauthenticated clients reached an upstream or target")
+	}
+	waitMetric(t, p.reg, "egressproxy_requests_total", reqLabels(kindHTTP, resClientAuthFailed), 1)
+	waitMetric(t, p.reg, "egressproxy_requests_total", reqLabels(kindConnect, resClientAuthFailed), 1)
+
+	proxyURL, err := url.Parse(p.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyURL.User = url.UserPassword(clientUser, clientPass)
+	tr := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+	t.Cleanup(tr.CloseIdleConnections)
+	authenticated := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+	resp, err = authenticated.Get("http://origin.invalid/authenticated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated HTTP status = %d, want 200", resp.StatusCode)
+	}
+
+	c, connectResp, br := connectViaBasicAuth(t, p.Addr(), echo.addr(), clientUser, clientPass)
+	if connectResp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated CONNECT status = %d, want 200", connectResp.StatusCode)
+	}
+	echoOnce(t, c, br, "authenticated tunnel")
+	_ = c.Close()
+
+	if got := up.auths(); len(got) != 2 || got[0] != basicHeader(fakeUser, fakePass) || got[1] != basicHeader(fakeUser, fakePass) {
+		t.Fatalf("upstream received client credentials instead of selected proxy credentials: %v", got)
+	}
+	if got := p.URLWithAuth(); !strings.Contains(got, "domain-scope:separate-internal-secret@") {
+		t.Fatal("URLWithAuth did not include escaped client auth for configured listener")
 	}
 }
 
@@ -466,8 +581,12 @@ func TestKeyedFailureRetriesOnUnkeyedUpstream(t *testing.T) {
 }
 
 func TestConfigFromEnv(t *testing.T) {
+	t.Setenv(EnvListenAddr, "")
+	t.Setenv(EnvClientUsername, "")
+	t.Setenv(EnvClientPassword, "")
 	d := ConfigFromEnv()
-	if d.MaxConns != 256 || d.DialTimeout != 10*time.Second || d.IdleTimeout != 60*time.Second ||
+	if d.ListenAddr != "127.0.0.1:0" || d.ClientUsername != "" || d.ClientPassword != "" ||
+		d.MaxConns != 256 || d.DialTimeout != 10*time.Second || d.IdleTimeout != 60*time.Second ||
 		d.ReadHeaderTimeout != 15*time.Second || d.MaxTunnelBytes != 64<<20 || !d.RequireUpstream || d.IgnoreUpstream5xx {
 		t.Fatalf("defaults = %+v", d)
 	}
@@ -480,8 +599,12 @@ func TestConfigFromEnv(t *testing.T) {
 	t.Setenv(EnvRequireUpstream, "false")
 	t.Setenv(EnvIgnoreUpstream5xx, "true")
 	t.Setenv(EnvGuardCacheTTL, "1s")
+	t.Setenv(EnvListenAddr, "127.0.0.1:3128")
+	t.Setenv(EnvClientUsername, "test-client")
+	t.Setenv(EnvClientPassword, "test-secret")
 	c := ConfigFromEnv()
-	if c.MaxConns != 32 || c.DialTimeout != 3*time.Second || c.IdleTimeout != 2*time.Minute ||
+	if c.ListenAddr != "127.0.0.1:3128" || c.ClientUsername != "test-client" || c.ClientPassword != "test-secret" ||
+		c.MaxConns != 32 || c.DialTimeout != 3*time.Second || c.IdleTimeout != 2*time.Minute ||
 		c.ReadHeaderTimeout != 5*time.Second || c.MaxTunnelBytes != 0 || c.RequireUpstream || !c.IgnoreUpstream5xx ||
 		c.GuardCacheTTL != time.Second {
 		t.Fatalf("overrides = %+v", c)

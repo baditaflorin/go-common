@@ -1,6 +1,7 @@
-// Package egressproxy is a credential-injecting forward proxy that listens on
-// loopback only, so a browser that cannot authenticate to an upstream proxy
-// can still be forced through one.
+// Package egressproxy is a credential-injecting forward proxy with authenticated
+// shared-listener support. It defaults to an ephemeral loopback listener for
+// browser integrations; every non-loopback listener requires client Basic
+// authentication.
 //
 // # Why this exists
 //
@@ -32,6 +33,18 @@
 // only makes Start refuse a nil Supplier; it does not open a direct path.
 // Destinations that must be reached without the proxy (fleet-internal hosts,
 // see egress.Direct) belong in the browser's --proxy-bypass-list, not here.
+//
+// # Shared listener
+//
+// Start defaults to 127.0.0.1:0. Set EGRESSPROXY_LISTEN_ADDR to expose a
+// fixed listener to other containers. A non-loopback address is refused
+// unless both EGRESSPROXY_CLIENT_USERNAME and EGRESSPROXY_CLIENT_PASSWORD are
+// set. The client must use HTTP proxy Basic authentication; the listener
+// rejects missing or incorrect credentials with 407 before checking or
+// contacting the target. It strips the client's Proxy-Authorization header
+// and injects only the selected upstream proxy's credentials. Bind shared
+// listeners to a private interface, restrict network access to known callers,
+// and do not send Basic credentials over an untrusted network.
 //
 // # SSRF guard
 //
@@ -80,7 +93,7 @@
 // # Usage
 //
 //	cfg := egressproxy.ConfigFromEnv()
-//	cfg.Supplier = proxysupplier.New() // PROXY_SUPPLIER=webshare_direct|env|multi
+//	cfg.Supplier = proxysupplier.New() // PROXY_SUPPLIER=webshare_direct|webshare_multi|env|multi
 //	cfg.Registerer = promx.Registry()
 //	p, err := egressproxy.Start(ctx, cfg)
 //	if err != nil {

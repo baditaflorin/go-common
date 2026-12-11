@@ -16,14 +16,15 @@ const (
 	kindHTTP    = "http"
 	kindUnknown = "unknown" // refused before the request was read (overload)
 
-	resOK            = "ok"
-	resGuardDenied   = "guard_denied"
-	resGuardError    = "guard_error"
-	resNoUpstream    = "no_upstream"
-	resUpstreamError = "upstream_error"
-	resOverload      = "overload"
-	resByteCap       = "byte_cap"
-	resBadRequest    = "bad_request"
+	resOK               = "ok"
+	resGuardDenied      = "guard_denied"
+	resGuardError       = "guard_error"
+	resNoUpstream       = "no_upstream"
+	resUpstreamError    = "upstream_error"
+	resOverload         = "overload"
+	resByteCap          = "byte_cap"
+	resBadRequest       = "bad_request"
+	resClientAuthFailed = "client_auth_failed"
 
 	attOK             = "ok"
 	attDialError      = "dial_error"
@@ -35,7 +36,7 @@ const (
 
 var (
 	allKinds    = []string{kindConnect, kindHTTP, kindUnknown}
-	allResults  = []string{resOK, resGuardDenied, resGuardError, resNoUpstream, resUpstreamError, resOverload, resByteCap, resBadRequest}
+	allResults  = []string{resOK, resGuardDenied, resGuardError, resNoUpstream, resUpstreamError, resOverload, resByteCap, resBadRequest, resClientAuthFailed}
 	allAttempts = []string{attOK, attDialError, attHandshakeError, attAuthFailed, attUpstream5xx, attRejected}
 )
 

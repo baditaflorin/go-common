@@ -6,7 +6,8 @@
 # image tag there equal to GOLANGCI_LINT_VERSION.
 GOLANGCI_LINT_VERSION=v2.14.0
 # govulncheck v1.8.0 and later need Go >= 1.26 (the minimum Go since 0.104.0); the vuln
-# step runs on an exact-patch golang:1.26 image, see scripts/vuln-check.sh.
+# step runs on the exact Go patch pinned in .woodpecker.yml (currently 1.26.12),
+# see scripts/vuln-check.sh.
 GOVULNCHECK_VERSION=v1.8.0
 # The Go minor version scripts/forward-compat.sh tests go-common against when it is
 # given no argument: the newer `go` line whose GODEBUG defaults are checked before

@@ -4,7 +4,7 @@
   "changes": [
     {
       "version": "v0.142.0",
-      "date": "2026-12-09",
+      "date": "2026-12-11",
       "class": "breaking",
       "qualifier": "behavioural",
       "summary": "`webshare_multi` built from the environment now polls Webshare's plan, subscription and aggregate-stats endpoints (about 1 request a minute per pool per replica) to export bandwidth quota gauges.",
