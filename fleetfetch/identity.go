@@ -129,9 +129,10 @@ func WithIdentity(src IdentitySource, audience string) Option {
 // key, which the caller still sets. Call it only for a request addressed to the
 // fetch cache: the token's audience is the cache, and a host that saw it could
 // present it there until it expires (Client likewise never sends it on the
-// direct-to-origin fallback). For the same reason, send req with a client that
-// does not follow redirects (CheckRedirect returning http.ErrUseLastResponse):
-// net/http carries custom headers, this one and the API key, to the new host.
+// direct-to-origin fallback, and its cache client does not follow a redirect
+// the cache relays). For the same reason, send req with a client that does not
+// follow redirects (CheckRedirect returning http.ErrUseLastResponse): net/http
+// carries custom headers, this one and the API key, to the new host.
 //
 // It returns what it did, with the values of Event.Identity: IdentitySPIFFE (the
 // header is set), IdentityUnavailable (the path is on but no token could be had,

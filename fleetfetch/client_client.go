@@ -435,6 +435,21 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 		}
 		break
 	}
+	// The cache relayed a redirect: one its renderer stopped at (go-html-proxy
+	// returns the last 3xx of a long chain), or one of its own. cacheClient does
+	// not follow it (NewClient), and it is not the page either, so it takes the
+	// path of any other answer the cache could not complete: the direct
+	// fallback (an error with a fallback client that refuses direct egress),
+	// and never a live fetch for an archive-only request (Common Crawl, Capture
+	// Store, shared capture). A 3xx net/http would not have followed (a 304, any
+	// 3xx without a Location) is the response, as before.
+	if isFollowedRedirect(resp) {
+		if archiveOnly {
+			c.errs.Add(1)
+			return nil, fmt.Errorf("fleetfetch: %s cache relayed redirect %d, not followed", archiveRequestLabel(source, CaptureSharedFromContext(ctx)), resp.StatusCode)
+		}
+		return c.directFetch(ctx, targetURL, merged, fmt.Errorf("cache relayed redirect %d, not followed", resp.StatusCode))
+	}
 	if resp.StatusCode >= 500 && fetchedAt == "" {
 		if archiveOnly {
 			c.errs.Add(1)
@@ -591,6 +606,19 @@ func (c *Client) Stats() Stats {
 		Errors:    c.errs.Load(),
 		Truncated: c.truncated.Load(),
 	}
+}
+
+// isFollowedRedirect reports whether net/http's client would have followed
+// resp had CheckRedirect allowed it: 301, 302, 303, 307 or 308 with a Location.
+// The Location is not looked at further: whatever host it names, following it
+// would carry this client's credentials there.
+func isFollowedRedirect(resp *http.Response) bool {
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return resp.Header.Get("Location") != ""
+	}
+	return false
 }
 
 // isProxyConnectForbidden recognizes only the HTTP proxy CONNECT 403 shape or

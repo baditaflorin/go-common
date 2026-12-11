@@ -6,7 +6,8 @@ import (
 )
 
 // WithCacheURL overrides the cache endpoint. Default order:
-// WithCacheURL → FLEET_FETCH_CACHE_URL env → DefaultURL.
+// WithCacheURL → FLEET_FETCH_CACHE_URL env → DefaultURL. A trailing "/" is
+// dropped. Give the exact URL: the client does not follow a redirect from it.
 func WithCacheURL(u string) Option {
 	return func(c *Client) { c.cacheURL = u }
 }
