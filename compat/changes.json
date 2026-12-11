@@ -3,6 +3,14 @@
   "note": "Generated from CHANGELOG.md by `go run ./scripts/whatchanged -gen`; do not edit by hand. The grammar is in docs/releasing.md.",
   "changes": [
     {
+      "version": "v0.142.0",
+      "date": "2026-12-11",
+      "class": "breaking",
+      "qualifier": "behavioural",
+      "summary": "`webshare_multi` built from the environment now polls Webshare's plan, subscription and aggregate-stats endpoints (about 1 request a minute per pool per replica) to export bandwidth quota gauges.",
+      "off_switch": "`WEBSHARE_QUOTA_POLL=off` (also `false`, `0`, `no`, `disabled`) in the service's environment, no release needed"
+    },
+    {
       "version": "v0.137.0",
       "date": "2026-11-22",
       "class": "breaking",

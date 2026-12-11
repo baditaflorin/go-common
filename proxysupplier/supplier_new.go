@@ -56,6 +56,9 @@ func NewFromConfig(cfg Config) Supplier {
 		ws := newWebshareMultiSupplier(cfg.WebsharePoolsFile, rules, cfg.WebshareDefaultPoolID)
 		if m, ok := ws.(*webshareMultiSupplier); ok {
 			m.SetWebsharePacing(cfg.WebsharePacing)
+			if cfg.WebshareQuotaPoll {
+				m.startQuotaPolling()
+			}
 		}
 		return ws
 

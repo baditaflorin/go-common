@@ -175,6 +175,10 @@ type webshareDirectSupplier struct {
 	consecFail     atomic.Int32
 	lastOKUnixNano atomic.Int64 // 0 = never succeeded
 
+	// quota is the pool's bandwidth quota poller (see webshare_quota.go); nil unless a
+	// webshare_multi supplier started it. It is stopped by Close, with the refresh loop.
+	quota atomic.Pointer[webshareQuotaPool]
+
 	// retryBase / retryMax are webshareDirectRetryBase / webshareDirectRetryMax as they were at
 	// construction (zero = the package defaults).
 	retryBase, retryMax time.Duration
