@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.142.2] - 2026-12-12
+
+### Fixed
+
+- Update `github.com/klauspost/compress` (indirect) from v1.18.7 to v1.20.5, which clears Dependabot alert #13 (high): GHSA-fpmh-frq8-7rj8 / CVE-2026-116591 / GO-2026-6865, a crafted zstd frame panics the decoder, fixed in 1.20.2. v1.20.5 rather than the minimum: 1.20.4 and 1.20.5 also fix bugs in `flate` and `gzip`, the compress packages go-common does build (1.20.5 was released 2026-11-19).
+  - Not reachable from go-common. compress comes in only through `profiling` (`grafana/pyroscope-go` and `godeltaprof`, which gzip the profiles they upload), and so through `server`; the packages built are `flate`, `gzip` and `internal/le`, never `zstd` or the advisory's `fse` and `huff0`, test builds included (`go list -deps` and `go list -test -deps`). govulncheck v1.8.0 on Go 1.26.12 listed GO-2026-6865 before the bump only as a required module the code does not call, and lists nothing after it.
+  - A dependency advisory, not a fix to go-common itself: no `**SECURITY:**` bullet, and `min_safe` in `compat/compat.json` stays v0.142.1. A service that bumps to this release selects compress v1.20.5 or newer; a service that decodes zstd itself should not wait for that and bump compress in its own `go.mod`.
+  - Verified on a build host in `golang:1.26.12`: `scripts/dep-budget.sh` (44 budgeted packages within budget, `docs/dependencies.md` unchanged), `scripts/vuln-check.sh`, `go build ./...`, and `go test` of `profiling`, `promx` and `server`. Only the compress lines of `go.mod` and `go.sum` change.
+
 ## [0.142.1] - 2026-12-11
 
 ### Fixed
