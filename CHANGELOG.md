@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.142.3] - 2026-12-18
+
+### Added
+
+- `fleetfetch.WithGatewayRateLimit()` opts a client into handling a cache-side 429 without an origin receipt as a typed `ErrGatewayRateLimited` instead of fetching the origin directly. A valid dedicated gateway admission marker permits a validated `Retry-After`, capped at five minutes. Missing or duplicate markers still prevent fallback but do not grant a retry hint. Existing callers remain unchanged; relayed origin 429s retain their original receipt and response. Use the option only with a gateway that strips upstream markers and preserves origin receipts.
+
 ## [0.142.2] - 2026-12-12
 
 ### Fixed

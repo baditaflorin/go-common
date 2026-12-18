@@ -91,6 +91,15 @@ func WithFallbackOnTimeout() Option {
 	return func(c *Client) { c.fallbackOnTimeout = true }
 }
 
+// WithGatewayRateLimit treats a cache-side 429 without an origin receipt as
+// an admission error instead of doing an unshared direct fetch, even if its
+// marker is missing or malformed. Retry hints are accepted only with the
+// dedicated gateway marker. Enable only when the configured cache endpoint
+// strips upstream admission markers and preserves origin-receipt headers.
+func WithGatewayRateLimit() Option {
+	return func(c *Client) { c.gatewayRateLimit = true }
+}
+
 // WithFallbackClient replaces the default safehttp-based fallback
 // client. Provide your own if you need a custom user-agent / proxy /
 // observability wrapper on the SSRF-safe path.
