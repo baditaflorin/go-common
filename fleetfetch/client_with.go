@@ -91,6 +91,14 @@ func WithFallbackOnTimeout() Option {
 	return func(c *Client) { c.fallbackOnTimeout = true }
 }
 
+// WithGatewayRateLimit accepts the dedicated gateway's explicit admission
+// refusal as a retryable error instead of doing an unshared direct fetch.
+// Enable only when the configured cache endpoint is trusted to set the
+// X-Fleet-Cache-Admission marker and preserve cache origin-receipt headers.
+func WithGatewayRateLimit() Option {
+	return func(c *Client) { c.gatewayRateLimit = true }
+}
+
 // WithFallbackClient replaces the default safehttp-based fallback
 // client. Provide your own if you need a custom user-agent / proxy /
 // observability wrapper on the SSRF-safe path.

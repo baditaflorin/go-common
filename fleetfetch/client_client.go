@@ -61,6 +61,10 @@ type Client struct {
 	// best-effort direct fetch on timeout.
 	fallbackOnTimeout bool
 
+	// gatewayRateLimit is opt-in: only the dedicated gateway route with a
+	// trusted admission marker may suppress the historical direct fallback.
+	gatewayRateLimit bool
+
 	// noCache, when set via WithoutCache, makes every Get bypass the
 	// fetch cache entirely and go straight to the SSRF-safe, proxy-aware
 	// direct fetch (the same path directFetch uses). For callers that
@@ -479,6 +483,22 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 		// Preserve the historical fallback for genuine cache-service 5xx
 		// responses that are neither origin replay nor typed load shedding.
 		return c.directFetch(ctx, targetURL, merged, fmt.Errorf("cache status %d", resp.StatusCode))
+	}
+	// A dedicated gateway admission refusal is not an origin response and must
+	// not turn into unshared direct-origin work for opted-in consumers.
+	markers := resp.Header.Values("X-Fleet-Cache-Admission")
+	if c.gatewayRateLimit && resp.StatusCode == http.StatusTooManyRequests && fetchedAt == "" && len(markers) == 1 && markers[0] == "rate-limited" {
+		retryAfter := ""
+		if values := resp.Header.Values("Retry-After"); len(values) == 1 {
+			if delay, ok := retryAfterDelay(values[0], time.Now()); ok {
+				retryAfter = values[0]
+				if delay > 5*time.Minute {
+					retryAfter = "300"
+				}
+			}
+		}
+		c.errs.Add(1)
+		return nil, &GatewayRateLimitError{RetryAfter: retryAfter}
 	}
 	// Cache returned a 4xx but the response has no X-FetchCache-*
 	// headers → the cache itself rejected us (auth, malformed input,

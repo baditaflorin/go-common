@@ -115,6 +115,9 @@ var (
 	// circuit and subsequent calls fail fast until a new Client is created.
 	ErrCacheAuth = errors.New("fleetfetch: cache authentication rejected")
 
+	// ErrGatewayRateLimited identifies an explicit gateway admission refusal.
+	ErrGatewayRateLimited = errors.New("fleetfetch: cache gateway rate limited")
+
 	// ErrRenderBusy is the sentinel wrapped by *RenderBusyError when the
 	// fetch cache explicitly sheds a rendered request. It is distinct from
 	// a cache transport outage and from an upstream 503 replayed by the
@@ -189,6 +192,23 @@ func (e *ArchiveUnavailableError) RetryDelay(now time.Time) (time.Duration, bool
 		return 0, false
 	}
 	return retryAfterDelay(e.RetryAfter, now)
+}
+
+// GatewayRateLimitError carries a valid Retry-After value, if one was sent.
+// It does not schedule a retry.
+type GatewayRateLimitError struct{ RetryAfter string }
+
+func (e *GatewayRateLimitError) Error() string { return ErrGatewayRateLimited.Error() }
+func (e *GatewayRateLimitError) Unwrap() error { return ErrGatewayRateLimited }
+func (e *GatewayRateLimitError) RetryDelay(now time.Time) (time.Duration, bool) {
+	if e == nil {
+		return 0, false
+	}
+	delay, ok := retryAfterDelay(e.RetryAfter, now)
+	if delay > 5*time.Minute {
+		delay = 5 * time.Minute
+	}
+	return delay, ok
 }
 
 // RenderBusyError preserves the structured load-shed response returned by
