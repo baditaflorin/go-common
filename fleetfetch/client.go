@@ -204,11 +204,31 @@ func (e *GatewayRateLimitError) RetryDelay(now time.Time) (time.Duration, bool) 
 	if e == nil {
 		return 0, false
 	}
-	delay, ok := retryAfterDelay(e.RetryAfter, now)
+	delay, ok := gatewayRetryDelay(e.RetryAfter, now)
 	if delay > 5*time.Minute {
 		delay = 5 * time.Minute
 	}
 	return delay, ok
+}
+
+func gatewayRetryDelay(raw string, now time.Time) (time.Duration, bool) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return 0, false
+	}
+	digits := true
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			digits = false
+			break
+		}
+	}
+	if !digits {
+		if _, err := http.ParseTime(value); err != nil {
+			return 0, false
+		}
+	}
+	return retryAfterDelay(value, now)
 }
 
 // RenderBusyError preserves the structured load-shed response returned by

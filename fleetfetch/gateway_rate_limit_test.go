@@ -12,17 +12,18 @@ import (
 
 func TestGatewayRateLimitOptInAndProvenance(t *testing.T) {
 	for _, tc := range []struct {
-		name                                string
-		enabled, receipt, duplicate, marker bool
-		status                              int
-		source                              Source
-		wantError, wantFallback             bool
+		name                                           string
+		enabled, receipt, duplicate, marker, malformed bool
+		status                                         int
+		source                                         Source
+		wantError, wantFallback                        bool
 	}{
 		{name: "opted-in", enabled: true, marker: true, status: 429, wantError: true},
 		{name: "archive", enabled: true, marker: true, status: 429, source: SourceCommonCrawl, wantError: true},
 		{name: "default unchanged", marker: true, status: 429, wantFallback: true},
 		{name: "no marker", enabled: true, status: 429, wantError: true},
 		{name: "duplicate marker", enabled: true, marker: true, duplicate: true, status: 429, wantError: true},
+		{name: "malformed marker", enabled: true, marker: true, malformed: true, status: 429, wantError: true},
 		{name: "origin receipt wins", enabled: true, marker: true, receipt: true, status: 429},
 		{name: "other status", enabled: true, marker: true, status: 400, wantFallback: true},
 	} {
@@ -32,7 +33,11 @@ func TestGatewayRateLimitOptInAndProvenance(t *testing.T) {
 			defer origin.Close()
 			cache := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if tc.marker {
-					w.Header().Add("X-Fleet-Cache-Admission", "rate-limited")
+					value := "rate-limited"
+					if tc.malformed {
+						value = "untrusted"
+					}
+					w.Header().Add("X-Fleet-Cache-Admission", value)
 				}
 				if tc.duplicate {
 					w.Header().Add("X-Fleet-Cache-Admission", "rate-limited")
@@ -55,7 +60,7 @@ func TestGatewayRateLimitOptInAndProvenance(t *testing.T) {
 				if !errors.As(err, &limited) || !errors.Is(err, ErrGatewayRateLimited) {
 					t.Fatalf("expected rate limit, got %v", err)
 				}
-				if tc.marker && !tc.duplicate {
+				if tc.marker && !tc.duplicate && !tc.malformed {
 					if limited.RetryAfter != "300" {
 						t.Fatalf("wire retry hint was not capped: %q", limited.RetryAfter)
 					}
@@ -90,7 +95,7 @@ func TestGatewayRateLimitRetryDelay(t *testing.T) {
 		raw   string
 		delay time.Duration
 		ok    bool
-	}{{"garbage", 0, false}, {"1", time.Second, true}, {now.Add(10 * time.Minute).Format(http.TimeFormat), 5 * time.Minute, true}, {now.Add(10 * time.Second).Format(http.TimeFormat), 10 * time.Second, true}} {
+	}{{"garbage", 0, false}, {"-1", 0, false}, {"+1", 0, false}, {"1", time.Second, true}, {now.Add(10 * time.Minute).Format(http.TimeFormat), 5 * time.Minute, true}, {now.Add(10 * time.Second).Format(http.TimeFormat), 10 * time.Second, true}} {
 		got, ok := (&GatewayRateLimitError{RetryAfter: tc.raw}).RetryDelay(now)
 		if got != tc.delay || ok != tc.ok {
 			t.Errorf("%q: %v %v", tc.raw, got, ok)
