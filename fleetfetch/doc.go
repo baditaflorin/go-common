@@ -69,11 +69,11 @@
 // one unshared direct origin request per waiting service and prevents raw
 // HTML from being mistaken for post-JS evidence.
 //
-// WithGatewayRateLimit opts a client into recognizing the dedicated gateway's
-// marked admission 429 as ErrGatewayRateLimited without direct fallback. The
-// typed error exposes a validated retry hint capped at five minutes; callers
-// decide when to retry. Enable this only for an endpoint that strips the
-// admission marker from upstream responses and preserves origin receipts.
+// WithGatewayRateLimit opts a client into treating any cache-side 429 without
+// an origin receipt as ErrGatewayRateLimited, without direct fallback. A
+// valid dedicated gateway marker permits a retry hint capped at five minutes;
+// callers decide when to retry. Enable this only for an endpoint that strips
+// the admission marker from upstream responses and preserves origin receipts.
 //
 // Archive-only cache-side 503 responses return ErrArchiveUnavailable and
 // *ArchiveUnavailableError with Retry-After intact. They never fall back to a

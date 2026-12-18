@@ -487,9 +487,9 @@ func (c *Client) fetchSource(ctx context.Context, targetURL string, maxAge time.
 	// A dedicated gateway admission refusal is not an origin response and must
 	// not turn into unshared direct-origin work for opted-in consumers.
 	markers := resp.Header.Values("X-Fleet-Cache-Admission")
-	if c.gatewayRateLimit && resp.StatusCode == http.StatusTooManyRequests && fetchedAt == "" && len(markers) == 1 && markers[0] == "rate-limited" {
+	if c.gatewayRateLimit && resp.StatusCode == http.StatusTooManyRequests && fetchedAt == "" {
 		retryAfter := ""
-		if values := resp.Header.Values("Retry-After"); len(values) == 1 {
+		if values := resp.Header.Values("Retry-After"); len(markers) == 1 && markers[0] == "rate-limited" && len(values) == 1 {
 			if delay, ok := retryAfterDelay(values[0], time.Now()); ok {
 				retryAfter = values[0]
 				if delay > 5*time.Minute {

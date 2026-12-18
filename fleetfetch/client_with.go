@@ -91,10 +91,11 @@ func WithFallbackOnTimeout() Option {
 	return func(c *Client) { c.fallbackOnTimeout = true }
 }
 
-// WithGatewayRateLimit accepts the dedicated gateway's explicit admission
-// refusal as a retryable error instead of doing an unshared direct fetch.
-// Enable only when the configured cache endpoint is trusted to set the
-// X-Fleet-Cache-Admission marker and preserve cache origin-receipt headers.
+// WithGatewayRateLimit treats a cache-side 429 without an origin receipt as
+// an admission error instead of doing an unshared direct fetch, even if its
+// marker is missing or malformed. Retry hints are accepted only with the
+// dedicated gateway marker. Enable only when the configured cache endpoint
+// strips upstream admission markers and preserves origin-receipt headers.
 func WithGatewayRateLimit() Option {
 	return func(c *Client) { c.gatewayRateLimit = true }
 }

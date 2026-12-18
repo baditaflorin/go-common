@@ -21,8 +21,8 @@ func TestGatewayRateLimitOptInAndProvenance(t *testing.T) {
 		{name: "opted-in", enabled: true, marker: true, status: 429, wantError: true},
 		{name: "archive", enabled: true, marker: true, status: 429, source: SourceCommonCrawl, wantError: true},
 		{name: "default unchanged", marker: true, status: 429, wantFallback: true},
-		{name: "no marker", enabled: true, status: 429, wantFallback: true},
-		{name: "duplicate marker", enabled: true, marker: true, duplicate: true, status: 429, wantFallback: true},
+		{name: "no marker", enabled: true, status: 429, wantError: true},
+		{name: "duplicate marker", enabled: true, marker: true, duplicate: true, status: 429, wantError: true},
 		{name: "origin receipt wins", enabled: true, marker: true, receipt: true, status: 429},
 		{name: "other status", enabled: true, marker: true, status: 400, wantFallback: true},
 	} {
@@ -55,11 +55,15 @@ func TestGatewayRateLimitOptInAndProvenance(t *testing.T) {
 				if !errors.As(err, &limited) || !errors.Is(err, ErrGatewayRateLimited) {
 					t.Fatalf("expected rate limit, got %v", err)
 				}
-				if limited.RetryAfter != "300" {
-					t.Fatalf("wire retry hint was not capped: %q", limited.RetryAfter)
-				}
-				if d, ok := limited.RetryDelay(time.Now()); !ok || d != 5*time.Minute {
-					t.Fatalf("delay=%v ok=%v", d, ok)
+				if tc.marker && !tc.duplicate {
+					if limited.RetryAfter != "300" {
+						t.Fatalf("wire retry hint was not capped: %q", limited.RetryAfter)
+					}
+					if d, ok := limited.RetryDelay(time.Now()); !ok || d != 5*time.Minute {
+						t.Fatalf("delay=%v ok=%v", d, ok)
+					}
+				} else if limited.RetryAfter != "" {
+					t.Fatalf("untrusted retry hint: %q", limited.RetryAfter)
 				}
 				if result != nil || hits.Load() != 0 {
 					t.Fatalf("unexpected result or direct origin: %+v %d", result, hits.Load())
