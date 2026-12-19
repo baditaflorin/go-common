@@ -83,23 +83,28 @@ func New(cfg Config) (*Client, error) {
 
 // Metadata is the project-neutral, service-validated capture envelope.
 type Metadata struct {
-	IdempotencyKey string            `json:"idempotency_key"`
-	Namespace      string            `json:"namespace"`
-	SourceService  string            `json:"source_service"`
-	SourceVersion  string            `json:"source_version"`
-	RequestID      string            `json:"request_id"`
-	URL            string            `json:"url"`
-	FetchedAt      string            `json:"fetched_at"`
-	HTTPStatus     int               `json:"http_status"`
-	ContentType    string            `json:"content_type"`
-	LatencyMS      int64             `json:"latency_ms"`
-	Recipe         string            `json:"recipe"`
-	Settings       map[string]string `json:"settings"`
-	RequestedRoute RequestedRoute    `json:"requested_route"`
-	RouteVerified  bool              `json:"route_verified"`
-	Outcome        string            `json:"outcome"`
-	Attempts       []RouteAttempt    `json:"attempts"`
-	BodyKind       string            `json:"body_kind"`
+	IdempotencyKey       string            `json:"idempotency_key"`
+	Namespace            string            `json:"namespace"`
+	SourceService        string            `json:"source_service"`
+	SourceVersion        string            `json:"source_version"`
+	RequestID            string            `json:"request_id"`
+	URL                  string            `json:"url"`
+	FetchedAt            string            `json:"fetched_at"`
+	HTTPStatus           int               `json:"http_status"`
+	ContentType          string            `json:"content_type"`
+	LatencyMS            int64             `json:"latency_ms"`
+	Recipe               string            `json:"recipe"`
+	Settings             map[string]string `json:"settings"`
+	RequestedRoute       RequestedRoute    `json:"requested_route"`
+	RouteVerified        bool              `json:"route_verified"`
+	Outcome              string            `json:"outcome"`
+	Attempts             []RouteAttempt    `json:"attempts"`
+	BodyKind             string            `json:"body_kind"`
+	ETag                 string            `json:"etag,omitempty"`
+	LastModified         string            `json:"last_modified,omitempty"`
+	TTLSeconds           int64             `json:"ttl_seconds,omitempty"`
+	ExpiresAt            string            `json:"expires_at,omitempty"`
+	NotModifiedCheckedAt string            `json:"not_modified_checked_at,omitempty"`
 }
 type RequestedRoute struct {
 	PoolID     string `json:"pool_id"`
@@ -417,4 +422,29 @@ func (c *Client) download(ctx context.Context, id, expectedDigest string, expect
 		return nil, errors.New("capturestore: body checksum mismatch")
 	}
 	return body, nil
+}
+
+// FreshnessTouchRequest updates freshness/TTL metadata on an existing capture
+// (for example after an upstream 304 Not Modified revalidation) without
+// rewriting or re-uploading the stored response body.
+type FreshnessTouchRequest struct {
+	CheckedAt    string `json:"checked_at,omitempty"`
+	TTLSeconds   *int64 `json:"ttl_seconds,omitempty"`
+	ExpiresAt    string `json:"expires_at,omitempty"`
+	ETag         string `json:"etag,omitempty"`
+	LastModified string `json:"last_modified,omitempty"`
+}
+
+// TouchFreshness extends freshness metadata on capture id without rewriting its body.
+func (c *Client) TouchFreshness(ctx context.Context, id string, req FreshnessTouchRequest) (Capture, error) {
+	var out Capture
+	if !validID(id) {
+		return out, errors.New("capturestore: invalid capture ID")
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return out, errors.New("capturestore: invalid freshness request")
+	}
+	_, err = c.do(ctx, http.MethodPost, capturesPath+"/"+url.PathEscape(id)+"/freshness", nil, raw, "application/json", nil, &out)
+	return out, err
 }
