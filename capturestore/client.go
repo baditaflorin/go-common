@@ -83,21 +83,21 @@ func New(cfg Config) (*Client, error) {
 
 // Metadata is the project-neutral, service-validated capture envelope.
 type Metadata struct {
-	IdempotencyKey string            `json:"idempotency_key"`
-	Namespace      string            `json:"namespace"`
-	SourceService  string            `json:"source_service"`
-	SourceVersion  string            `json:"source_version"`
-	RequestID      string            `json:"request_id"`
-	URL            string            `json:"url"`
-	FetchedAt      string            `json:"fetched_at"`
-	HTTPStatus     int               `json:"http_status"`
-	ContentType    string            `json:"content_type"`
-	LatencyMS      int64             `json:"latency_ms"`
-	Recipe         string            `json:"recipe"`
-	Settings       map[string]string `json:"settings"`
-	RequestedRoute RequestedRoute    `json:"requested_route"`
-	RouteVerified  bool              `json:"route_verified"`
-	Outcome        string            `json:"outcome"`
+	IdempotencyKey       string            `json:"idempotency_key"`
+	Namespace            string            `json:"namespace"`
+	SourceService        string            `json:"source_service"`
+	SourceVersion        string            `json:"source_version"`
+	RequestID            string            `json:"request_id"`
+	URL                  string            `json:"url"`
+	FetchedAt            string            `json:"fetched_at"`
+	HTTPStatus           int               `json:"http_status"`
+	ContentType          string            `json:"content_type"`
+	LatencyMS            int64             `json:"latency_ms"`
+	Recipe               string            `json:"recipe"`
+	Settings             map[string]string `json:"settings"`
+	RequestedRoute       RequestedRoute    `json:"requested_route"`
+	RouteVerified        bool              `json:"route_verified"`
+	Outcome              string            `json:"outcome"`
 	Attempts             []RouteAttempt    `json:"attempts"`
 	BodyKind             string            `json:"body_kind"`
 	ETag                 string            `json:"etag,omitempty"`
