@@ -2,7 +2,7 @@
 
 # Third-party dependencies per package
 
-74 importable packages, 42 of them with no third-party module at all, and 44 under a budget. Generated from `go list -deps`; CI fails if this file is stale.
+75 importable packages, 43 of them with no third-party module at all, and 44 under a budget. Generated from `go list -deps`; CI fails if this file is stale.
 
 go-common is one Go module, but a service only builds, and only lists in its own `go.mod` and `go.sum`, the
 third-party modules that the packages it imports reach. This page measures that for every package, so that
@@ -76,6 +76,7 @@ Heaviest first, then by name.
 | [`config`](../config/) | 0 | yes | - | - |
 | [`credentiallease/broker`](../credentiallease/broker/) | 0 | yes | - | - |
 | [`credfile`](../credfile/) | 0 | yes | - | - |
+| [`croncheckpoint`](../croncheckpoint/) | 0 | - | - | - |
 | [`degraded`](../degraded/) | 0 | yes | - | - |
 | [`depcheck`](../depcheck/) | 0 | yes | - | - |
 | [`deploymentintent`](../deploymentintent/) | 0 | yes | - | - |
