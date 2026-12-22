@@ -101,7 +101,12 @@ func NewClientE(opts ...Option) (*http.Client, error) {
 	// GRAPH_ENABLED=false or no collector URL configured. Every outbound
 	// call from any fleet service flows through this transport, so this
 	// single line gives us fleet-wide outbound observation.
-	var rt http.RoundTripper = graph.RoundTripper(&tls12FallbackTransport{primary: t, fallback: t12})
+	fallbackRT := &tls12FallbackTransport{primary: t, fallback: t12}
+	// Only the proxy from the environment can be trusted, never one given by WithProxyURL (see trusted_proxy.go).
+	if o.proxyURL == nil {
+		fallbackRT.proxyFn, fallbackRT.trustedProxy = proxyFn, parseTrustedProxy(os.Getenv(TrustedProxyEnv))
+	}
+	var rt http.RoundTripper = graph.RoundTripper(fallbackRT)
 	// Add a privacy-conscious client span around actual outbound transports.
 	// Keeping it inside extrasTransport preserves the transport's public
 	// wrapping contract while propagating context on real network/cache-client

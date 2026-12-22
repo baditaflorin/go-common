@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.143.1] - 2026-12-22
+
+### Added
+
+- `safehttp` can trust one private-network egress proxy: set `SAFEHTTP_TRUSTED_PROXY=host:port` to the same address as `HTTP_PROXY`/`HTTPS_PROXY`. Without it nothing changes.
+  - Why: the guard runs on the dial to the proxy too. On 2026-12-11 the fleet's shared proxy setting moved from a public provider to the fleet's own egress proxy on a private address, and every `safehttp` client that really used it failed with `proxyconnect tcp: blocked address: resolves to a non-public network` (`blocked port` with `WithPortCheck`). Clients answered by the fetch cache looked healthy, so only services that skip or fall back from it broke: 62 of the registry's example checks. `SAFEHTTP_ALLOW_PRIVATE_IPS` is not a safe substitute, because it opens the address as a target too.
+  - Scope: only the connection to the proxy, only for a request actually routed through it, only the proxy from the environment (never `WithProxyURL`), and only on an exact host:port match. A request whose target is that address stays blocked. An operator who sets it must use a proxy that refuses private destinations itself (`egressproxy` does by default; the fleet's go-proxy was probed on 2026-12-22 and answered 403 to loopback, LAN, link-local, tailnet and container-network targets).
+  - Verified on a build host: `go vet ./safehttp/`, `go test ./safehttp/ ./egress/ ./fleetfetch/`, including a child-process test that runs a real `NewClient` with `HTTP_PROXY` set against a private proxy.
+
 ## [0.142.3] - 2026-12-18
 
 ### Added
