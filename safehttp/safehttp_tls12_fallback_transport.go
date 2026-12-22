@@ -14,9 +14,22 @@ import (
 type tls12FallbackTransport struct {
 	primary  *http.Transport
 	fallback *http.Transport
+	// Set only when SAFEHTTP_TRUSTED_PROXY is configured for the environment proxy: see trusted_proxy.go.
+	trusted *trustedProxy
 }
 
 func (t *tls12FallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.trusted == nil {
+		return t.roundTrip(req)
+	}
+	resp, err := t.roundTrip(t.trusted.route(req))
+	if resp != nil {
+		resp.Request = req // the routed copy stays inside: its context must not reach the caller
+	}
+	return resp, err
+}
+
+func (t *tls12FallbackTransport) roundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.primary.RoundTrip(req)
 	if err == nil {
 		return resp, nil

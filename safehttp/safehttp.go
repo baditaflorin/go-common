@@ -729,10 +729,19 @@ func makeDialer(portCheck bool) func(ctx context.Context, network, addr string) 
 }
 
 func makeDialerWithConnWrapper(portCheck bool, wrap func(context.Context, net.Conn) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return makeClientDialer(portCheck, wrap, nil)
+}
+
+// makeClientDialer is the guarded dialer of one client. trusted is that client's trusted egress proxy, or nil (see trusted_proxy.go).
+func makeClientDialer(portCheck bool, wrap func(context.Context, net.Conn) (net.Conn, error), trusted *trustedProxy) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, err
+		}
+		if trusted.isDial(ctx, addr) {
+			d := &net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}
+			return wrapConn(ctx, d, network, addr, wrap)
 		}
 		if portCheck && port != "80" && port != "443" {
 			return nil, fmt.Errorf("blocked port %s: only ports 80 and 443 are allowed", port)
@@ -758,21 +767,26 @@ func makeDialerWithConnWrapper(portCheck bool, wrap func(context.Context, net.Co
 				return nil
 			},
 		}
-		conn, err := d.DialContext(ctx, network, addr)
-		if err != nil || wrap == nil {
-			return conn, err
-		}
-		wrapped, err := wrap(ctx, conn)
-		if err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-		if wrapped == nil {
-			_ = conn.Close()
-			return nil, errors.New("safehttp: connection wrapper returned nil")
-		}
-		return wrapped, nil
+		return wrapConn(ctx, d, network, addr, wrap)
 	}
+}
+
+// wrapConn dials with d and applies the caller's connection wrapper, when there is one.
+func wrapConn(ctx context.Context, d *net.Dialer, network, addr string, wrap func(context.Context, net.Conn) (net.Conn, error)) (net.Conn, error) {
+	conn, err := d.DialContext(ctx, network, addr)
+	if err != nil || wrap == nil {
+		return conn, err
+	}
+	wrapped, err := wrap(ctx, conn)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if wrapped == nil {
+		_ = conn.Close()
+		return nil, errors.New("safehttp: connection wrapper returned nil")
+	}
+	return wrapped, nil
 }
 
 // NormalizeURL parses raw into a validated *url.URL.
