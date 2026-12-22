@@ -227,8 +227,8 @@ func TestWebshareQuotaReportsUsedLimitAndSampleAge(t *testing.T) {
 	if bw.UsedBytes != 1.14e12 {
 		t.Errorf("UsedBytes = %v, want 1.14e12 (bandwidth_total is bytes)", bw.UsedBytes)
 	}
-	if bw.LimitBytes != 5000*1e9 {
-		t.Errorf("LimitBytes = %v, want 5e12 (5000 GB taken as 1e9 bytes)", bw.LimitBytes)
+	if bw.LimitBytes != 5000*(1<<30) {
+		t.Errorf("LimitBytes = %v, want 5000 x 2^30 (Webshare's GB is 2^30 bytes)", bw.LimitBytes)
 	}
 	if !bw.HasSample || bw.SampleAgeSeconds < 0 || bw.SampleAgeSeconds > 2 {
 		t.Errorf("sample age = %v (has sample %v), want a fresh one", bw.SampleAgeSeconds, bw.HasSample)
@@ -278,7 +278,7 @@ func TestWebshareQuotaTwoPoolsOnOneAccountShareThePlanListing(t *testing.T) {
 		return bandwidthOf(m, "quality-dc").Known && bandwidthOf(m, "static-isp").Known && bandwidthOf(m, "legacy-dc").Known
 	})
 	for pool, want := range map[string][2]float64{
-		"quality-dc": {2.2e9, 3204e9}, "static-isp": {1.7e6, 250e9}, "legacy-dc": {1.14e12, 5000e9},
+		"quality-dc": {2.2e9, 3204 << 30}, "static-isp": {1.7e6, 250 << 30}, "legacy-dc": {1.14e12, 5000 << 30},
 	} {
 		if bw := bandwidthOf(m, pool); bw.UsedBytes != want[0] || bw.LimitBytes != want[1] {
 			t.Errorf("%s: used %v of %v, want %v of %v", pool, bw.UsedBytes, bw.LimitBytes, want[0], want[1])
@@ -588,8 +588,8 @@ func TestWebshareQuotaPlanListingToleratesRowsItCannotUse(t *testing.T) {
 	})
 	m := startQuotaSupplier(t, f, quotaTiming(), poolConfig(t, t.TempDir(), "quality-dc", "quality", PoolClassDC, "15142612", 0))
 	quotaEventually(t, "a known reading", func() bool { return bandwidthOf(m, "quality-dc").Known })
-	if bw := bandwidthOf(m, "quality-dc"); bw.LimitBytes != 3204e9 {
-		t.Errorf("LimitBytes = %v, want 3.204e12", bw.LimitBytes)
+	if bw := bandwidthOf(m, "quality-dc"); bw.LimitBytes != 3204<<30 {
+		t.Errorf("LimitBytes = %v, want 3204 x 2^30", bw.LimitBytes)
 	}
 }
 
@@ -714,8 +714,8 @@ func TestWebshareQuotaBandwidthRules(t *testing.T) {
 				t.Fatalf("bandwidth = known %v sample %v age %v, want known %v sample %v age %v", bw.Known, bw.HasSample, bw.SampleAgeSeconds, tc.wantKnown, tc.wantSample, tc.wantAge)
 			}
 			if tc.wantKnown {
-				if bw.UsedBytes != tc.sample.bytes || bw.LimitBytes != 3204e9 {
-					t.Errorf("used %v limit %v, want %v and 3.204e12 (3204 GB as 1e9 bytes)", bw.UsedBytes, bw.LimitBytes, tc.sample.bytes)
+				if bw.UsedBytes != tc.sample.bytes || bw.LimitBytes != 3204<<30 {
+					t.Errorf("used %v limit %v, want %v and 3204 x 2^30", bw.UsedBytes, bw.LimitBytes, tc.sample.bytes)
 				}
 			} else if bw.UsedBytes != 0 || bw.LimitBytes != 0 {
 				t.Errorf("withheld reading carries used %v limit %v", bw.UsedBytes, bw.LimitBytes)
@@ -765,7 +765,7 @@ func TestWebshareQuotaTimingDefaults(t *testing.T) {
 	if d.PlanStaleAfter < 2*d.AccountInterval {
 		t.Errorf("a plan listing is stale after %v, want at least two account polls", d.PlanStaleAfter)
 	}
-	if webshareBytesPerGB != 1e9 {
-		t.Errorf("GB = %v bytes, want 1e9", webshareBytesPerGB)
+	if webshareBytesPerGB != 1<<30 {
+		t.Errorf("GB = %v bytes, want 2^30", webshareBytesPerGB)
 	}
 }

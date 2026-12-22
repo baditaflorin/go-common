@@ -43,7 +43,9 @@
 //     explicit class or named-pool selection, including residential pools.
 //     Each pool also reads its plan's bandwidth quota from the Webshare account
 //     API (WebshareQuotaPoll, on from EnvConfig unless WEBSHARE_QUOTA_POLL=off) and
-//     reports it in WebsharePoolState.Bandwidth; see docs/webshare-multi-pools.md.
+//     reports it in WebsharePoolState.Bandwidth. WEBSHARE_POOL_PRIORITY and
+//     WEBSHARE_POOL_RESERVE_GB rank the pools by it, and a pool whose proxy answers
+//     402 (plan spent) is left for another one; see docs/webshare-multi-pools.md.
 //   - "none" / ""     — direct connection (default)
 //
 // For explicit per-request provider routing, set PROXY_ROUTING_FILE and use
@@ -180,6 +182,7 @@ type WebshareSelection struct {
 	pool     *webshareNamedPool
 	entry    *webshareDirectEntry
 	proxyURL string
+	spentGen uint64 // the pool's 402 count when the selection was made
 }
 
 // String deliberately omits the credential-bearing proxy URL and entry
@@ -381,9 +384,20 @@ type Config struct {
 	// WebshareQuotaPoll makes webshare_multi read each pool's bandwidth quota from the Webshare
 	// account API (used bytes about every 60 to 120 s per pool, plan limits about every 10 minutes
 	// per account) so the pool gauges can say how much of the plan is left. It is read-only and
-	// changes no selection. The zero value leaves it off, so a Config built by hand polls nothing;
-	// EnvConfig turns it on unless WEBSHARE_QUOTA_POLL is off, false, 0, no or disabled.
+	// changes selection only together with WebsharePoolPriority or WebsharePoolReserveGB. The zero
+	// value leaves it off, so a Config built by hand polls nothing; EnvConfig turns it on unless
+	// WEBSHARE_QUOTA_POLL is off, false, 0, no or disabled.
 	WebshareQuotaPoll bool
+
+	// WebsharePoolPriority and WebsharePoolReserveGB rank the webshare_multi pools, each as
+	// "pool=number" entries separated by commas. The pool with the lowest priority number is used
+	// first and equal priorities share by weight; a pool without one has priority 0. A pool whose
+	// quota reading leaves no more than its reserve (GB of 2^30 bytes, default 0) is used only
+	// after the pools above theirs. Both empty (the default) changes nothing. The reserve needs
+	// WebshareQuotaPoll. EnvConfig fills them from WEBSHARE_POOL_PRIORITY and
+	// WEBSHARE_POOL_RESERVE_GB.
+	WebsharePoolPriority  string
+	WebsharePoolReserveGB string
 }
 
 // EnvConfig builds a Config by reading the canonical fleet env vars.
@@ -410,6 +424,8 @@ func EnvConfig() Config {
 		WebshareDefaultPoolID: strings.TrimSpace(os.Getenv("WEBSHARE_DEFAULT_POOL_ID")),
 		WebsharePacing:        WebsharePacingFromEnv(),
 		WebshareQuotaPoll:     webshareQuotaPollFromEnv(),
+		WebsharePoolPriority:  strings.TrimSpace(os.Getenv(EnvWebsharePoolPriority)),
+		WebsharePoolReserveGB: strings.TrimSpace(os.Getenv(EnvWebsharePoolReserveGB)),
 	}
 }
 
@@ -473,6 +489,8 @@ func httpClient(s Supplier, timeout time.Duration, failClosed bool) *http.Client
 	bp, _ := s.(bypasser)
 	ka, _ := s.(keepAliver)
 	ks, _ := s.(KeyedSupplier)
+	// webshare_multi moves a request to another pool when a proxy answers 402.
+	multi, _ := s.(*webshareMultiSupplier)
 	// Fresh TCP per request by default — required for rotating-IP endpoints
 	// to actually rotate: the proxy gateway routes each new CONNECT tunnel
 	// through a different exit IP. A Supplier built with
@@ -513,6 +531,9 @@ func httpClient(s Supplier, timeout time.Duration, failClosed bool) *http.Client
 					raw = ks.ProxyURLForKey(key)
 				}
 			}
+			if multi != nil {
+				return multi.proxyForRequest(req)
+			}
 			if raw == "" {
 				raw = s.ProxyURL()
 			}
@@ -530,11 +551,12 @@ func httpClient(s Supplier, timeout time.Duration, failClosed bool) *http.Client
 	// as safehttp.NewClient. This client is used by services that need a
 	// rotating upstream proxy, so leaving its custom transport unwrapped
 	// silently drops every proxied outbound edge from the graph.
-	observed := graph.RoundTripper(transport)
-	return &http.Client{
-		Transport: &graphObservedTransport{Transport: transport, observed: observed},
-		Timeout:   timeout,
+	observed := &graphObservedTransport{Transport: transport, observed: graph.RoundTripper(transport)}
+	if multi != nil {
+		transport.OnProxyConnectResponse = multi.proxyConnectResponse
+		observed.send = multi.roundTrip
 	}
+	return &http.Client{Transport: observed, Timeout: timeout}
 }
 
 // graphObservedTransport preserves access to the underlying proxy selector
@@ -543,9 +565,14 @@ func httpClient(s Supplier, timeout time.Duration, failClosed bool) *http.Client
 type graphObservedTransport struct {
 	*http.Transport
 	observed http.RoundTripper
+	// send, when set, wraps each round trip to act on a proxy's 402 (webshare_multi).
+	send func(next http.RoundTripper, req *http.Request) (*http.Response, error)
 }
 
 func (t *graphObservedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.send != nil {
+		return t.send(t.observed, req)
+	}
 	return t.observed.RoundTrip(req)
 }
 

@@ -53,6 +53,15 @@ type WebsharePoolConfig struct {
 type webshareNamedPool struct {
 	WebsharePoolConfig
 	supplier *webshareDirectSupplier
+
+	// The pool policy (see webshare_policy.go), written once before the supplier is shared.
+	priority     int
+	reserveBytes float64
+
+	// The mark of a 402 from the pool's proxy: until when the pool is a last resort (UnixNano,
+	// 0 means no mark) and how many refusals there have been.
+	spentUntil atomic.Int64
+	spentGen   atomic.Uint64
 }
 
 // webshareMultiSupplier combines separately refreshed account-plan catalogs.
@@ -63,6 +72,7 @@ type webshareMultiSupplier struct {
 	rules         *noProxyRules
 	defaultPoolID string
 	networkHealth *webshareNetworkHealth
+	gated         bool // a priority or reserve is configured: the quota reading ranks pools
 	mu            sync.Mutex
 	current       map[string]int
 }
@@ -139,9 +149,8 @@ func (s *webshareMultiSupplier) SelectPoolExcludingASNs(class PoolClass, exclude
 			excludedASNs[asn] = struct{}{}
 		}
 	}
-	eligible := make([]*webshareNamedPool, 0, len(s.pools))
-	weights := make([]int, 0, len(s.pools))
-	totalWeight := 0
+	now := time.Now()
+	candidates := make([]webshareCandidate, 0, len(s.pools))
 	for _, p := range s.pools {
 		if p.Class != class {
 			continue
@@ -157,35 +166,26 @@ func (s *webshareMultiSupplier) SelectPoolExcludingASNs(class PoolClass, exclude
 		if weight <= 0 {
 			weight = count
 		}
-		eligible = append(eligible, p)
-		weights = append(weights, weight)
-		totalWeight += weight
+		candidates = append(candidates, s.candidate(p, weight, now))
 	}
-	if totalWeight == 0 {
+	if len(candidates) == 0 {
 		return WebshareSelection{}, ErrProxyUnavailable
 	}
-	// Smooth weighted round-robin avoids long runs from one account while
-	// keeping the long-run share proportional to available IP capacity.
-	s.mu.Lock()
-	if s.current == nil {
-		s.current = make(map[string]int, len(s.pools))
+	pools, usable := s.orderCandidates(candidates)
+	selection, err := s.selectFromPools(pools[:usable], excludedASNs)
+	// A spent pool would only refuse again, so it is not tried while another pool merely needs
+	// a pacing token.
+	var paced *PacedError
+	if err != nil && !errors.As(err, &paced) && usable < len(pools) {
+		return s.selectFromPools(pools[usable:], excludedASNs)
 	}
-	chosen := 0
-	for i, p := range eligible {
-		s.current[p.ID] += weights[i]
-		if s.current[p.ID] > s.current[eligible[chosen].ID] {
-			chosen = i
-		}
-	}
-	s.current[eligible[chosen].ID] -= totalWeight
-	s.mu.Unlock()
-	return s.selectFromPools(eligible, chosen, excludedASNs)
+	return selection, err
 }
 
-// selectFromPools tries pools in order from chosen. An excluded ASN is a last
-// resort across all pools: every pool is first asked for a non-excluded
-// entry, and only then is a pool allowed to fall back to an excluded one.
-func (s *webshareMultiSupplier) selectFromPools(pools []*webshareNamedPool, chosen int, excludedASNs map[int]struct{}) (WebshareSelection, error) {
+// selectFromPools tries pools in order. An excluded ASN is a last resort across all of them:
+// every pool is first asked for a non-excluded entry, and only then is a pool allowed to fall
+// back to an excluded one.
+func (s *webshareMultiSupplier) selectFromPools(pools []*webshareNamedPool, excludedASNs map[int]struct{}) (WebshareSelection, error) {
 	var paced *PacedError
 	strict := []bool{true}
 	if len(excludedASNs) > 0 {
@@ -197,8 +197,7 @@ func (s *webshareMultiSupplier) selectFromPools(pools []*webshareNamedPool, chos
 			// fall back onto an excluded ASN.
 			break
 		}
-		for step := 0; step < len(pools); step++ {
-			p := pools[(chosen+step)%len(pools)]
+		for _, p := range pools {
 			selection, err := s.selectionFor(p, excludedASNs, strictExclusion)
 			if err == nil {
 				return selection, nil
@@ -233,7 +232,7 @@ func (s *webshareMultiSupplier) SelectPoolIDExcludingASNs(poolID string, exclude
 	}
 	for _, p := range s.pools {
 		if p.ID == poolID {
-			return s.selectFromPools([]*webshareNamedPool{p}, 0, excludedASNs)
+			return s.selectFromPools([]*webshareNamedPool{p}, excludedASNs)
 		}
 	}
 	return WebshareSelection{}, ErrProxyUnavailable
@@ -242,6 +241,7 @@ func (s *webshareMultiSupplier) SelectPoolIDExcludingASNs(poolID string, exclude
 // selectionFor selects one entry of p. With strictExclusion, an entry in an
 // excluded ASN is never returned (not even as the pool's last resort).
 func (s *webshareMultiSupplier) selectionFor(p *webshareNamedPool, excludeASNs map[int]struct{}, strictExclusion bool) (WebshareSelection, error) {
+	gen := p.spentGen.Load()
 	e, err := p.supplier.selectEntryExcluding(excludeASNs, strictExclusion)
 	if err != nil {
 		return WebshareSelection{}, err
@@ -249,7 +249,7 @@ func (s *webshareMultiSupplier) selectionFor(p *webshareNamedPool, excludeASNs m
 	return WebshareSelection{
 		PoolID: p.ID, AccountID: p.AccountID, Class: p.Class,
 		ASNNumber: e.asnNumber, ASNName: e.asnName, Subnet24: e.subnet24, CountryCode: e.countryCode,
-		owner: s, pool: p, entry: e, proxyURL: e.proxyURL,
+		owner: s, pool: p, entry: e, proxyURL: e.proxyURL, spentGen: gen,
 	}, nil
 }
 
@@ -304,6 +304,9 @@ func (s *webshareMultiSupplier) SetWebsharePacing(p WebsharePacing) {
 func (s *webshareMultiSupplier) markSelection(selection WebshareSelection, ipOK bool, verdict healthVerdict) {
 	if selection.owner != s || selection.pool == nil || selection.entry == nil {
 		return
+	}
+	if verdict == healthOK {
+		selection.pool.clearSpent(selection.spentGen)
 	}
 	for _, p := range s.pools {
 		if p == selection.pool && p.ID == selection.PoolID {
@@ -424,6 +427,12 @@ type WebsharePoolState struct {
 	// term). Its zero value, "not known", is what a supplier without quota polling reports; see
 	// WebshareBandwidth and docs/webshare-multi-pools.md.
 	Bandwidth WebshareBandwidth
+
+	// Spent says the pool's proxy answered 402 recently, so the pool is only a last resort.
+	Spent bool
+	// BelowReserve says a priority or reserve is configured and the plan's trusted quota reading
+	// leaves no more than the pool's reserve, so the pools above theirs are used first.
+	BelowReserve bool
 }
 
 // WebsharePoolsSnapshot returns a per-pool snapshot for webshare_multi, or an
@@ -457,6 +466,8 @@ func websharePoolsSnapshot(m *webshareMultiSupplier) []WebsharePoolState {
 			ConsecutiveRefreshFailures: state.ConsecutiveRefreshFailures,
 			LastRefreshAgeSeconds:      state.LastRefreshAgeSeconds,
 			Bandwidth:                  p.supplier.bandwidthSnapshot(nowTime),
+			Spent:                      p.spent(nowTime),
+			BelowReserve:               m.gated && p.belowReserve(nowTime),
 		})
 	}
 	return result
@@ -733,10 +744,25 @@ func HTTPClientForSelection(selection WebshareSelection, timeout time.Duration, 
 	} else {
 		transport.Proxy = func(*http.Request) (*url.URL, error) { return nil, ErrProxyUnavailable }
 	}
-	client := &http.Client{
-		Transport: &graphObservedTransport{Transport: transport, observed: graph.RoundTripper(transport)},
-		Timeout:   timeout,
+	observed := &graphObservedTransport{Transport: transport, observed: graph.RoundTripper(transport)}
+	if valid {
+		// The client stays on its selection, so a 402 only marks the pool for later selections.
+		owner := selection.owner
+		transport.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
+			if resp.StatusCode == http.StatusPaymentRequired {
+				owner.MarkSelectionSpent(selection)
+			}
+			return nil
+		}
+		observed.send = func(next http.RoundTripper, req *http.Request) (*http.Response, error) {
+			resp, err := next.RoundTrip(req)
+			if err == nil && req.URL.Scheme == "http" && IsWebsharePlanSpentResponse(resp) {
+				owner.MarkSelectionSpent(selection)
+			}
+			return resp, err
+		}
 	}
+	client := &http.Client{Transport: observed, Timeout: timeout}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(client, transport)

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.144.0] - 2026-12-23
+
+### Added
+
+- `webshare_multi` can choose pools by priority and remaining plan bandwidth: `WEBSHARE_POOL_PRIORITY` and `WEBSHARE_POOL_RESERVE_GB` (`pool=number,...`; `Config.WebsharePoolPriority`, `Config.WebsharePoolReserveGB`; `EnvWebsharePoolPriority`, `EnvWebsharePoolReserveGB`). The lowest priority number with more than its reserve left and an eligible address serves; equal priorities share by weight; when every pool is below its reserve they are still used. Unset, selection is unchanged.
+  - Why: nothing moved traffic off a plan that was running out while another plan had room.
+  - They are environment variables, not fields of `WEBSHARE_POOLS_FILE`: that file is parsed with `DisallowUnknownFields`, so a new field would make every service built with an older go-common fail closed on a shared file.
+- `WebsharePoolState.Spent` and `.BelowReserve`, the gauges `proxysupplier_webshare_pool_spent` and `proxysupplier_webshare_pool_below_reserve`, `WebshareSpentFailover` (`MarkSelectionSpent`, `SelectDefaultPoolExcluding`), `IsWebsharePlanSpentResponse`, `WebshareErrorReasonHeader`, and `egressproxy_upstream_attempts_total{result="payment_required"}`. See [docs/webshare-multi-pools.md](docs/webshare-multi-pools.md).
+
+### Changed
+
+- **BREAKING (behavioural):** an upstream proxy's 402 (plan out of bandwidth) is no longer just passed to the caller. In `proxysupplier.HTTPClient` / `HTTPClientFailClosed` with `webshare_multi`, and in `egressproxy`, the pool is marked spent for 5 minutes and the same request is sent through the next pool: on CONNECT for any method (an `http.Client` request with a body only if `GetBody` can produce it again), on plain HTTP only a body-less GET, HEAD or OPTIONS. `HTTPClientForSelection` only marks the pool. A plain HTTP 402 is taken as the proxy's only with the `X-Webshare-Error-Reason` header, so a target's 402 is left alone; inside a CONNECT tunnel nothing changes. In `egressproxy` a proxy's 402 is now counted as `upstream_error` and is no longer reported to the supplier as a success for the exit IP; with a supplier without pools it is retried once, and only on an upstream with other credentials.
+  - A pool marked spent is a last resort, not removed: if every pool is marked they are still tried. It returns to its place after 5 minutes, or at the first success after the refusal, without a restart.
+  - `WEBSHARE_DEFAULT_POOL_ID`, `RouteRouter` and pinned `RouteSelection` routes are never moved to another pool or route.
+  - Not verified against the live Webshare proxy: the header name comes from Webshare's API documentation. CONNECT, which all HTTPS traffic uses, does not depend on it.
+  - summary: A proxy's 402 (plan spent) now moves the request to another pool (webshare_multi, egressproxy) instead of reaching the caller. Check anything that alerts or acts on a 402.
+- **BREAKING (behavioural):** Webshare's GB is 2^30 bytes, not 1e9: `WebsharePoolState.Bandwidth.LimitBytes` and `proxysupplier_webshare_pool_bandwidth_limit_bytes` read about 7.4% higher than before, as Webshare's dashboard does.
+  - summary: Webshare plan limits are now GB = 2^30 bytes, so LimitBytes and the bandwidth_limit_bytes gauge read 7.4% higher. Check remaining-quota thresholds in alerts and dashboards.
+
 ## [0.143.1] - 2026-12-22
 
 ### Added

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/baditaflorin/go-common/proxysupplier"
 )
 
 // hopHeaders are the headers that describe one connection, not the message.
@@ -64,6 +66,9 @@ type forwardResult struct {
 	// "exchange" (the request may have been sent).
 	stage string
 	err   error
+	// planSpent says resp is the upstream proxy's own 402, not the target's
+	// answer.
+	planSpent bool
 }
 
 // forwardVia sends the prepared request to one upstream and reads the response
@@ -231,7 +236,11 @@ func (s *session) handleForward(req *http.Request) bool {
 		return false
 	}
 	p.m.duration.WithLabelValues(kindHTTP).Observe(time.Since(start).Seconds())
-	p.m.result(kindHTTP, resOK)
+	result := resOK
+	if res.planSpent {
+		result = resUpstreamError
+	}
+	p.m.result(kindHTTP, result)
 	return keep
 }
 
@@ -245,7 +254,9 @@ func clientBodyFailed(req *http.Request) bool {
 // response head: at most maxAttempts attempts inside DialTimeout, the second
 // on a different upstream when possible. A request is retried only when it is
 // safe: a dial failure (nothing was sent), or a body-less GET/HEAD/OPTIONS
-// whose exchange failed or was refused with 407.
+// whose exchange failed or was refused with 407. A body-less GET/HEAD/OPTIONS
+// that a Webshare proxy refused with its own 402 goes to another account; when
+// there is none, or the request cannot be repeated, that 402 is relayed.
 func (s *session) exchange(req *http.Request, t Target, bodyless bool) (forwardResult, *failure) {
 	p := s.p
 	start := time.Now()
@@ -253,22 +264,29 @@ func (s *session) exchange(req *http.Request, t Target, bodyless bool) (forwardR
 	idempotent := bodyless && (req.Method == http.MethodGet || req.Method == http.MethodHead || req.Method == http.MethodOptions)
 	var last *failure
 	avoid := ""
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
+	var spent []string // pools that answered 402 to this request
+	var next *upstream // already picked, after a 402
+	for tried, failed := 1, 0; failed < maxAttempts; tried++ {
 		if p.ctx.Err() != nil {
 			return forwardResult{}, &failure{http.StatusServiceUnavailable, resUpstreamError, "egress proxy: shutting down"}
 		}
 		if !time.Now().Before(deadline) {
 			break
 		}
-		up, err := p.pickUpstream(t, attempt, avoid)
-		if err != nil {
-			if last != nil {
-				break
+		up := next
+		next = nil
+		if up == nil {
+			picked, err := p.pickUpstream(t, tried, avoid, spent...)
+			if err != nil {
+				if last != nil {
+					break
+				}
+				return forwardResult{}, p.noUpstream(err)
 			}
-			return forwardResult{}, p.noUpstream(err)
+			up = picked
 		}
 		avoid = up.addr
-		ctx, cancel := p.attemptContext(p.ctx, attempt, start, deadline)
+		ctx, cancel := p.attemptContext(p.ctx, tried, start, deadline)
 		res := s.forwardVia(ctx, req, up)
 		cancel()
 		if p.ctx.Err() != nil {
@@ -298,15 +316,37 @@ func (s *session) exchange(req *http.Request, t Target, bodyless bool) (forwardR
 			}
 			p.m.attempts.WithLabelValues(att).Inc()
 			p.markResult(up, false)
-			p.warn(att, "upstream attempt failed", "upstream", up.addr, "scheme", up.scheme, "result", att, "attempt", attempt, "error", res.err.Error())
+			p.warn(att, "upstream attempt failed", "upstream", up.addr, "scheme", up.scheme, "result", att, "attempt", tried, "error", res.err.Error())
 			last = &failure{http.StatusBadGateway, resUpstreamError, "egress proxy: upstream proxy unreachable"}
 		case res.resp.StatusCode == http.StatusProxyAuthRequired:
 			s.detach() // closes the connection; the body is not worth draining
 			retriable = bodyless
 			p.m.attempts.WithLabelValues(attAuthFailed).Inc()
 			p.markResult(up, false)
-			p.warn(attAuthFailed, "upstream proxy refused our credentials", "upstream", up.addr, "scheme", up.scheme, "result", attAuthFailed, "attempt", attempt)
+			p.warn(attAuthFailed, "upstream proxy refused our credentials", "upstream", up.addr, "scheme", up.scheme, "result", attAuthFailed, "attempt", tried)
 			last = &failure{http.StatusBadGateway, resUpstreamError, "egress proxy: upstream proxy refused the credentials"}
+		case proxysupplier.IsWebsharePlanSpentResponse(res.resp):
+			// The proxy's own 402, not the target's: no verdict on the exit IP,
+			// and not a success.
+			res.planSpent = true
+			p.m.attempts.WithLabelValues(attPaymentRequired).Inc()
+			pool := p.markSpent(up)
+			p.warn(attPaymentRequired, "upstream proxy answered 402 (plan spent)", "upstream", up.addr, "scheme", up.scheme, "result", attPaymentRequired, "attempt", tried, "pool", pool)
+			last = &failure{http.StatusPaymentRequired, resUpstreamError, "egress proxy: upstream proxy answered 402"}
+			if !idempotent {
+				return res, nil
+			}
+			if next = p.otherAccount(t, tried, up, pool, &spent); next == nil {
+				return res, nil
+			}
+			if pool == "" {
+				if failed+1 >= maxAttempts {
+					return res, nil
+				}
+				failed++
+			}
+			s.detach() // drop the refusal; another account answers instead
+			continue
 		default:
 			p.m.attempts.WithLabelValues(attOK).Inc()
 			p.markResult(up, true)
@@ -315,6 +355,7 @@ func (s *session) exchange(req *http.Request, t Target, bodyless bool) (forwardR
 		if !retriable {
 			break
 		}
+		failed++
 	}
 	if last == nil {
 		last = &failure{http.StatusBadGateway, resUpstreamError, "egress proxy: no upstream attempt completed in time"}
