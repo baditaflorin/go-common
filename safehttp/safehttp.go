@@ -729,12 +729,17 @@ func makeDialer(portCheck bool) func(ctx context.Context, network, addr string) 
 }
 
 func makeDialerWithConnWrapper(portCheck bool, wrap func(context.Context, net.Conn) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return makeClientDialer(portCheck, wrap, nil)
+}
+
+// makeClientDialer is the guarded dialer of one client. trusted is that client's trusted egress proxy, or nil (see trusted_proxy.go).
+func makeClientDialer(portCheck bool, wrap func(context.Context, net.Conn) (net.Conn, error), trusted *trustedProxy) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, err
 		}
-		if isTrustedProxyDial(ctx, addr) {
+		if trusted.isDial(ctx, addr) {
 			d := &net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}
 			return wrapConn(ctx, d, network, addr, wrap)
 		}

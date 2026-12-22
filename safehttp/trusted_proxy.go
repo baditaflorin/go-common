@@ -10,8 +10,13 @@ package safehttp
 //
 // What this does, and only this: when a request is actually routed through the proxy named by HTTP_PROXY/HTTPS_PROXY, and that
 // proxy's host:port is exactly SAFEHTTP_TRUSTED_PROXY, the connection TO THE PROXY skips the address and port guard. A request whose
-// TARGET is that address is not routed through itself, carries no mark and stays blocked. A proxy given by WithProxyURL is never
-// trusted: a service may take it from its caller.
+// TARGET is that address is not routed through itself and stays blocked. A proxy given by WithProxyURL is never trusted: a service
+// may take it from its caller.
+//
+// Two rules keep the exemption from travelling. The route is decided once per round trip and Transport.Proxy is given that same
+// decision, so the dialer cannot be exempt for one answer while net/http connects according to another. The decision is kept in the
+// request context under a key that belongs to the one client that made it, and the response carries the caller's own request again:
+// code that reuses resp.Request.Context() for another request (a crawler following links by hand) takes no exemption with it.
 //
 // The operator takes on one obligation by setting it: the proxy must refuse private destinations itself, because safehttp does not
 // resolve a proxied target (GoCommon's egressproxy does so by default).
@@ -27,7 +32,18 @@ import (
 // TrustedProxyEnv is the environment variable naming the trusted private egress proxy as host:port.
 const TrustedProxyEnv = "SAFEHTTP_TRUSTED_PROXY"
 
-type trustedProxyDialKey struct{}
+// trustedProxy belongs to one client. A nil *trustedProxy trusts nothing.
+type trustedProxy struct {
+	addr   string
+	decide func(*http.Request) (*url.URL, error)
+}
+
+type trustedProxyKey struct{ owner *trustedProxy }
+
+type proxyDecision struct {
+	url *url.URL
+	err error
+}
 
 // parseTrustedProxy returns the canonical host:port, or "" for an empty or malformed value (which trusts nothing).
 func parseTrustedProxy(value string) string {
@@ -36,6 +52,14 @@ func parseTrustedProxy(value string) string {
 		return ""
 	}
 	return net.JoinHostPort(strings.ToLower(host), port)
+}
+
+func newTrustedProxy(value string, decide func(*http.Request) (*url.URL, error)) *trustedProxy {
+	addr := parseTrustedProxy(value)
+	if addr == "" || decide == nil {
+		return nil
+	}
+	return &trustedProxy{addr: addr, decide: decide}
 }
 
 // proxyDialAddr is the address net/http dials for proxy URL u.
@@ -54,21 +78,25 @@ func proxyDialAddr(u *url.URL) string {
 	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
-// markTrustedProxy marks a request that proxyFn routes to the trusted proxy. Transport.Proxy cannot change the request context, so
-// the mark is set one layer above the transport; the dialer then sees it (context values reach DialContext).
-func markTrustedProxy(req *http.Request, proxyFn func(*http.Request) (*url.URL, error), trusted string) *http.Request {
-	if trusted == "" || proxyFn == nil {
-		return req
-	}
-	u, err := proxyFn(req)
-	if err != nil || u == nil || proxyDialAddr(u) != trusted {
-		return req
-	}
-	return req.WithContext(context.WithValue(req.Context(), trustedProxyDialKey{}, trusted))
+// route returns req carrying this client's proxy decision for one round trip, replacing any earlier one.
+func (p *trustedProxy) route(req *http.Request) *http.Request {
+	u, err := p.decide(req)
+	return req.WithContext(context.WithValue(req.Context(), trustedProxyKey{p}, &proxyDecision{url: u, err: err}))
 }
 
-// isTrustedProxyDial reports whether this dial is the marked connection to the trusted proxy.
-func isTrustedProxyDial(ctx context.Context, addr string) bool {
-	trusted, _ := ctx.Value(trustedProxyDialKey{}).(string)
-	return trusted != "" && strings.ToLower(addr) == trusted
+// proxy is the client's Transport.Proxy: the decision route made, so it is never computed twice for one round trip.
+func (p *trustedProxy) proxy(req *http.Request) (*url.URL, error) {
+	if d, ok := req.Context().Value(trustedProxyKey{p}).(*proxyDecision); ok {
+		return d.url, d.err
+	}
+	return p.decide(req)
+}
+
+// isDial reports whether this dial is the connection to the trusted proxy of a request routed through it.
+func (p *trustedProxy) isDial(ctx context.Context, addr string) bool {
+	if p == nil {
+		return false
+	}
+	d, _ := ctx.Value(trustedProxyKey{p}).(*proxyDecision)
+	return d != nil && d.err == nil && d.url != nil && proxyDialAddr(d.url) == p.addr && strings.ToLower(addr) == p.addr
 }

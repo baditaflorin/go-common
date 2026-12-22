@@ -56,6 +56,10 @@ func TestTrustedProxyChild(t *testing.T) {
 	opts := []Option{WithoutFetchCache(), WithTimeout(5 * time.Second)}
 	target := "http://public.example.invalid/x"
 	switch mode {
+	case "https":
+		target = "https://public.example.invalid/x" // CONNECT: the fake proxy refuses the tunnel, after it was reached
+	case "requireproxy":
+		opts = append(opts, RequireProxy())
 	case "portcheck":
 		opts = append(opts, WithPortCheck())
 	case "explicit-proxy-url":
@@ -66,7 +70,8 @@ func TestTrustedProxyChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	resp, err := NewClient(opts...).Do(req)
+	client := NewClient(opts...)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Log("RESULT error: " + err.Error())
 		return
@@ -74,6 +79,22 @@ func TestTrustedProxyChild(t *testing.T) {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	t.Log("RESULT ok: " + string(body))
+	if mode == "replay" {
+		// A crawler that reuses the response's context must not take the exemption with it: not on the same client, not on a
+		// direct one, not through the guarded dialer.
+		for name, c := range map[string]*http.Client{"same": client, "another": NewClient(opts...), "direct": NewClient(WithoutProxy())} {
+			again, _ := http.NewRequestWithContext(resp.Request.Context(), http.MethodGet, os.Getenv("HTTP_PROXY")+"/admin", nil)
+			if r2, err := c.Do(again); err == nil {
+				r2.Body.Close()
+				t.Errorf("REPLAY reached the proxy through the %s client", name)
+			}
+		}
+		conn, err := makeDialer(true)(resp.Request.Context(), "tcp", strings.TrimPrefix(os.Getenv("HTTP_PROXY"), "http://"))
+		if err == nil {
+			conn.Close()
+			t.Error("REPLAY dialled the proxy through the guarded dialer")
+		}
+	}
 }
 
 func TestTrustedProxyEndToEnd(t *testing.T) {
@@ -85,6 +106,9 @@ func TestTrustedProxyEndToEnd(t *testing.T) {
 	}{
 		{"plain", addr, true},
 		{"portcheck", addr, true},
+		{"requireproxy", addr, true},
+		{"https", addr, true},
+		{"replay", addr, true},              // one request through the proxy; the replays must add none
 		{"plain", "", false},                // not opted in: the guard behaves as before
 		{"plain", "127.0.0.1:1", false},     // another port is another address
 		{"plain", "not an address", false},  // malformed trusts nothing
@@ -94,21 +118,60 @@ func TestTrustedProxyEndToEnd(t *testing.T) {
 	for _, c := range cases {
 		before := hits.Load()
 		cmd := exec.Command(os.Args[0], "-test.run=^TestTrustedProxyChild$", "-test.v")
-		cmd.Env = append(os.Environ(), "TRUSTED_PROXY_CHILD="+c.mode, "HTTP_PROXY="+srv.URL, "http_proxy="+srv.URL, "NO_PROXY=", "no_proxy=",
+		cmd.Env = append(os.Environ(), "TRUSTED_PROXY_CHILD="+c.mode, "HTTP_PROXY="+srv.URL, "http_proxy="+srv.URL, "HTTPS_PROXY="+srv.URL, "https_proxy="+srv.URL, "NO_PROXY=", "no_proxy=",
 			TrustedProxyEnv+"="+c.trusted, "SAFEHTTP_ALLOW_PRIVATE_IPS=", "FLEET_REQUIRE_PROXY=")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s/%q: child failed: %v\n%s", c.mode, c.trusted, err, out)
 		}
 		reached := hits.Load() > before
+		if c.mode == "replay" && hits.Load() != before+1 {
+			t.Errorf("replay: the proxy was reached %d times, want 1\n%s", hits.Load()-before, out)
+		}
 		if reached != c.reaches {
 			t.Errorf("%s/%q: proxy reached = %v, want %v\n%s", c.mode, c.trusted, reached, c.reaches, out)
 		}
-		if c.reaches && !strings.Contains(string(out), "RESULT ok: proxy saw GET public.example.invalid") {
+		if c.reaches && c.mode != "https" && !strings.Contains(string(out), "RESULT ok: proxy saw GET public.example.invalid") {
 			t.Errorf("%s/%q: unexpected result\n%s", c.mode, c.trusted, out)
 		}
 		if !c.reaches && !strings.Contains(string(out), "RESULT error:") {
 			t.Errorf("%s/%q: expected a blocked request\n%s", c.mode, c.trusted, out)
 		}
+	}
+}
+
+// The route is computed once per round trip and Transport.Proxy gets the same answer, so a proxy function whose answer changes
+// between calls cannot leave the dialer exempt for a connection net/http makes somewhere else.
+func TestTrustedProxyDecidesOncePerRoundTrip(t *testing.T) {
+	proxy, _ := url.Parse("http://10.0.0.9:3128")
+	calls := 0
+	p := newTrustedProxy("10.0.0.9:3128", func(*http.Request) (*url.URL, error) {
+		calls++
+		if calls == 1 {
+			return nil, nil // first answer: direct
+		}
+		return proxy, nil
+	})
+	req, _ := http.NewRequest(http.MethodGet, "http://10.0.0.9:3128/x", nil)
+	routed := p.route(req)
+	if u, _ := p.proxy(routed); u != nil {
+		t.Fatalf("Transport.Proxy got %v, want the decision route made (direct)", u)
+	}
+	if calls != 1 {
+		t.Fatalf("proxy function ran %d times, want 1", calls)
+	}
+	if p.isDial(routed.Context(), "10.0.0.9:3128") {
+		t.Fatal("a direct request to the proxy address was marked as a proxy dial")
+	}
+	if !p.isDial(p.route(req).Context(), "10.0.0.9:3128") {
+		t.Fatal("a routed request was not marked")
+	}
+	other := newTrustedProxy("10.0.0.9:3128", p.decide)
+	if other.isDial(p.route(req).Context(), "10.0.0.9:3128") {
+		t.Fatal("another client honoured this client's mark")
+	}
+	var none *trustedProxy
+	if none.isDial(p.route(req).Context(), "10.0.0.9:3128") {
+		t.Fatal("a dialer with no trusted proxy honoured a mark")
 	}
 }
