@@ -21,6 +21,8 @@ import (
 //	proxysupplier_webshare_pool_bandwidth_used_bytes{service,pool,account,class}
 //	proxysupplier_webshare_pool_bandwidth_limit_bytes{service,pool,account,class}
 //	proxysupplier_webshare_pool_bandwidth_sample_age_seconds{service,pool,account,class}
+//	proxysupplier_webshare_pool_spent{service,pool,account,class}
+//	proxysupplier_webshare_pool_below_reserve{service,pool,account,class}
 //
 // The three bandwidth gauges are the quota of the pool's plan, read from the Webshare account
 // API (see proxysupplier.WebshareBandwidth). A series is ABSENT, never zero, while the reading
@@ -34,6 +36,7 @@ type WebshareMultiCollectors struct {
 	poolDefault, poolSize, poolEligible, poolInCooldown *prometheus.Desc
 	refreshTotal, refreshConsecutive, refreshAge        *prometheus.Desc
 	bandwidthUsed, bandwidthLimit, bandwidthAge         *prometheus.Desc
+	spent, belowReserve                                 *prometheus.Desc
 	network                                             webshareNetworkDescs
 }
 
@@ -56,10 +59,12 @@ func NewWebshareMultiCollectors(supplier proxysupplier.Supplier, reg prometheus.
 		bandwidthUsed: prometheus.NewDesc("proxysupplier_webshare_pool_bandwidth_used_bytes",
 			"Bytes of bandwidth used in the current renewal term by the plan of a named Webshare pool (Webshare /stats/aggregate/ bandwidth_total). It counts the whole account's traffic on that plan, not only this service's. Absent while the plan is not active, its limit is 0 or the sample is stale; never 0 for unknown.", labels, nil),
 		bandwidthLimit: prometheus.NewDesc("proxysupplier_webshare_pool_bandwidth_limit_bytes",
-			"Bandwidth the plan of a named Webshare pool allows per renewal term, in bytes: Webshare's bandwidth_limit read as GB = 1e9 bytes (whether Webshare means GB or GiB is unconfirmed; GiB would be 7.4% more). Absent while the plan is not active, its limit is 0 or the sample is stale.", labels, nil),
+			"Bandwidth the plan of a named Webshare pool allows per renewal term, in bytes: Webshare's bandwidth_limit, whose GB is 2^30 bytes. Absent while the plan is not active, its limit is 0 or the sample is stale.", labels, nil),
 		bandwidthAge: prometheus.NewDesc("proxysupplier_webshare_pool_bandwidth_sample_age_seconds",
 			"Seconds since the used-bandwidth sample of a named Webshare pool was read. It keeps growing while polls fail, after used and limit have disappeared (about 6 minutes). Absent until the first sample and while the plan is not active or has no limit.", labels, nil),
-		network: newWebshareNetworkDescs(),
+		spent:        prometheus.NewDesc("proxysupplier_webshare_pool_spent", "1 while the proxy of a named Webshare pool has recently answered 402 (plan spent or unusable), so the pool is only a last resort.", labels, nil),
+		belowReserve: prometheus.NewDesc("proxysupplier_webshare_pool_below_reserve", "1 while a pool priority or reserve is configured and the plan's quota reading leaves no more than the named pool's reserve, so other pools are used first. 0 without a trusted reading.", labels, nil),
+		network:      newWebshareNetworkDescs(),
 	}
 	reg.MustRegister(c)
 	return c
@@ -76,6 +81,8 @@ func (c *WebshareMultiCollectors) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.bandwidthUsed
 	ch <- c.bandwidthLimit
 	ch <- c.bandwidthAge
+	ch <- c.spent
+	ch <- c.belowReserve
 	c.network.describe(ch)
 }
 
@@ -92,6 +99,8 @@ func (c *WebshareMultiCollectors) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.refreshTotal, prometheus.CounterValue, float64(state.RefreshFailures), append(labels, "error")...)
 		ch <- prometheus.MustNewConstMetric(c.refreshConsecutive, prometheus.GaugeValue, float64(state.ConsecutiveRefreshFailures), labels...)
 		ch <- prometheus.MustNewConstMetric(c.refreshAge, prometheus.GaugeValue, state.LastRefreshAgeSeconds, labels...)
+		ch <- prometheus.MustNewConstMetric(c.spent, prometheus.GaugeValue, boolGauge(state.Spent), labels...)
+		ch <- prometheus.MustNewConstMetric(c.belowReserve, prometheus.GaugeValue, boolGauge(state.BelowReserve), labels...)
 		if bw := state.Bandwidth; bw.Known {
 			ch <- prometheus.MustNewConstMetric(c.bandwidthUsed, prometheus.GaugeValue, bw.UsedBytes, labels...)
 			ch <- prometheus.MustNewConstMetric(c.bandwidthLimit, prometheus.GaugeValue, bw.LimitBytes, labels...)
@@ -101,4 +110,12 @@ func (c *WebshareMultiCollectors) Collect(ch chan<- prometheus.Metric) {
 		}
 	}
 	c.network.collect(ch, c.service, proxysupplier.WebshareNetworkSnapshotFor(c.supplier))
+}
+
+// boolGauge is the value of a 0/1 gauge.
+func boolGauge(v bool) float64 {
+	if v {
+		return 1
+	}
+	return 0
 }

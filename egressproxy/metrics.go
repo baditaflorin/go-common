@@ -32,12 +32,14 @@ const (
 	attAuthFailed     = "auth_failed"
 	attUpstream5xx    = "upstream_5xx"
 	attRejected       = "rejected"
+	// attPaymentRequired is the upstream proxy's own 402: its plan is spent.
+	attPaymentRequired = "payment_required"
 )
 
 var (
 	allKinds    = []string{kindConnect, kindHTTP, kindUnknown}
 	allResults  = []string{resOK, resGuardDenied, resGuardError, resNoUpstream, resUpstreamError, resOverload, resByteCap, resBadRequest, resClientAuthFailed}
-	allAttempts = []string{attOK, attDialError, attHandshakeError, attAuthFailed, attUpstream5xx, attRejected}
+	allAttempts = []string{attOK, attDialError, attHandshakeError, attAuthFailed, attUpstream5xx, attRejected, attPaymentRequired}
 )
 
 type metrics struct {

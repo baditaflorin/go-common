@@ -552,6 +552,7 @@ func webshareMultiCase() harnessCase {
 		"proxysupplier_webshare_pool_last_refresh_age_seconds",
 		"proxysupplier_webshare_pool_bandwidth_used_bytes", "proxysupplier_webshare_pool_bandwidth_limit_bytes",
 		"proxysupplier_webshare_pool_bandwidth_sample_age_seconds",
+		"proxysupplier_webshare_pool_spent", "proxysupplier_webshare_pool_below_reserve",
 	}, func(reg prometheus.Registerer) *WebshareMultiCollectors {
 		return NewWebshareMultiCollectors(webshareMultiHarnessSupplier{states: states}, reg)
 	}, nil)

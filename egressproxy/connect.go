@@ -112,28 +112,37 @@ func (s *session) handleConnect(req *http.Request) {
 // establish opens a tunnel to authority through an upstream proxy: at most
 // maxAttempts attempts, the second on a different upstream when possible, all
 // inside DialTimeout, and only while nothing has been relayed to the browser.
+// An upstream that answers 402 (its plan is spent) sends the same request to
+// another account; with pools that does not use up an attempt.
 func (s *session) establish(t Target, authority string) (connectOutcome, *failure) {
 	p := s.p
 	start := time.Now()
 	deadline := start.Add(p.cfg.DialTimeout)
 	var last *failure
 	avoid := ""
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
+	var spent []string // pools that answered 402 to this request
+	var next *upstream // already picked, after a 402
+	for tried, failed := 1, 0; failed < maxAttempts; tried++ {
 		if p.ctx.Err() != nil {
 			return connectOutcome{}, &failure{http.StatusServiceUnavailable, resUpstreamError, "egress proxy: shutting down"}
 		}
 		if !time.Now().Before(deadline) {
 			break
 		}
-		up, err := p.pickUpstream(t, attempt, avoid)
-		if err != nil {
-			if last != nil {
-				break // report the concrete failure of the attempt before
+		up := next
+		next = nil
+		if up == nil {
+			picked, err := p.pickUpstream(t, tried, avoid, spent...)
+			if err != nil {
+				if last != nil {
+					break // report the concrete failure of the attempt before
+				}
+				return connectOutcome{}, p.noUpstream(err)
 			}
-			return connectOutcome{}, p.noUpstream(err)
+			up = picked
 		}
 		avoid = up.addr
-		ctx, cancel := p.attemptContext(p.ctx, attempt, start, deadline)
+		ctx, cancel := p.attemptContext(p.ctx, tried, start, deadline)
 		out := s.connectVia(ctx, up, authority)
 		cancel()
 		if p.ctx.Err() != nil {
@@ -151,8 +160,9 @@ func (s *session) establish(t Target, authority string) (connectOutcome, *failur
 			}
 			p.m.attempts.WithLabelValues(att).Inc()
 			p.markResult(up, false)
-			p.warn(att, "upstream attempt failed", "upstream", up.addr, "scheme", up.scheme, "result", att, "attempt", attempt, "error", out.err.Error())
+			p.warn(att, "upstream attempt failed", "upstream", up.addr, "scheme", up.scheme, "result", att, "attempt", tried, "error", out.err.Error())
 			last = &failure{http.StatusBadGateway, resUpstreamError, "egress proxy: upstream proxy unreachable"}
+			failed++
 		case out.status/100 == 2:
 			p.m.attempts.WithLabelValues(attOK).Inc()
 			p.markResult(up, true)
@@ -161,14 +171,30 @@ func (s *session) establish(t Target, authority string) (connectOutcome, *failur
 			s.detach()
 			p.m.attempts.WithLabelValues(attAuthFailed).Inc()
 			p.markResult(up, false)
-			p.warn(attAuthFailed, "upstream proxy refused our credentials", "upstream", up.addr, "scheme", up.scheme, "result", attAuthFailed, "attempt", attempt)
+			p.warn(attAuthFailed, "upstream proxy refused our credentials", "upstream", up.addr, "scheme", up.scheme, "result", attAuthFailed, "attempt", tried)
 			last = &failure{http.StatusBadGateway, resUpstreamError, "egress proxy: upstream proxy refused the credentials"}
+			failed++
+		case out.status == http.StatusPaymentRequired:
+			// The answer to CONNECT is always the proxy's own: its plan is spent.
+			// That says nothing about the exit IP, so no verdict on it.
+			s.detach()
+			p.m.attempts.WithLabelValues(attPaymentRequired).Inc()
+			pool := p.markSpent(up)
+			p.warn(attPaymentRequired, "upstream proxy answered 402 (plan spent)", "upstream", up.addr, "scheme", up.scheme, "result", attPaymentRequired, "attempt", tried, "pool", pool)
+			last = &failure{relayStatus(out.status), resUpstreamError, "egress proxy: upstream proxy answered 402"}
+			if next = p.otherAccount(t, tried, up, pool, &spent); next == nil {
+				return connectOutcome{}, last
+			}
+			if pool == "" {
+				failed++
+			}
 		case out.status >= 500 && !p.cfg.IgnoreUpstream5xx:
 			s.detach()
 			p.m.attempts.WithLabelValues(attUpstream5xx).Inc()
 			p.markResult(up, false)
-			p.warn(attUpstream5xx, "upstream proxy answered 5xx to CONNECT", "upstream", up.addr, "scheme", up.scheme, "result", attUpstream5xx, "attempt", attempt, "status", out.status)
+			p.warn(attUpstream5xx, "upstream proxy answered 5xx to CONNECT", "upstream", up.addr, "scheme", up.scheme, "result", attUpstream5xx, "attempt", tried, "status", out.status)
 			last = &failure{relayStatus(out.status), resUpstreamError, "egress proxy: upstream proxy answered " + strconv.Itoa(out.status)}
+			failed++
 		default:
 			// A 4xx the upstream gave for this target (or a 5xx we were told to
 			// pass on): relay it, no retry, no verdict on the exit IP.

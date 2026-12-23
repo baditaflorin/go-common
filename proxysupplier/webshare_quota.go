@@ -41,10 +41,10 @@ import (
 // instead of being exported as zero.
 
 const (
-	// webshareBytesPerGB converts the plan listing's bandwidth_limit to bytes. Webshare does
-	// not say whether its "GB" is 1e9 or 2^30 bytes; 1e9 is used (a GiB reading would make
-	// every limit 7.4% larger) and the metric help says so.
-	webshareBytesPerGB = 1e9
+	// webshareBytesPerGB converts the plan listing's bandwidth_limit to bytes. Webshare's GB is
+	// 2^30 bytes: verified against its own dashboard (until 0.144.0 this package took 1e9 and
+	// read every limit 7% low).
+	webshareBytesPerGB = 1 << 30
 
 	webshareQuotaMaxBodyBytes = 1 << 20
 	webshareQuotaMaxPlanPages = 5
@@ -96,7 +96,7 @@ type WebshareBandwidth struct {
 	// UsedBytes is bandwidth_total of /stats/aggregate/: bytes used in the current renewal term by
 	// the whole plan, whichever service used them.
 	UsedBytes float64
-	// LimitBytes is the plan's bandwidth_limit in bytes, taking Webshare's GB as 1e9 bytes.
+	// LimitBytes is the plan's bandwidth_limit in bytes; Webshare's GB is 2^30 bytes.
 	LimitBytes float64
 	// HasSample says SampleAgeSeconds is meaningful: a sample exists and the plan is active with a
 	// limit. It stays true while polls fail (the age keeps growing) after Known has turned false.

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +16,8 @@ import (
 )
 
 // maxAttempts is the most upstreams one request tries: the first, plus one
-// retry on a different upstream when nothing was relayed yet.
+// retry on a different upstream when nothing was relayed yet. A 402 from a
+// pool does not count against it: see otherAccount.
 const maxAttempts = 2
 
 // firstAttemptShare is the part of DialTimeout the first attempt may use, so a
@@ -37,11 +39,12 @@ var (
 	errBadUpstream = errors.New("upstream proxy URL unusable")
 )
 
-// pickUpstream asks the supplier for an upstream. attempt is 1 or 2; avoid is
-// the addr that just failed (the retry prefers a different one). A returned
-// error is one of errNoUpstream (nothing available, or a loop back to this
-// proxy) or errBadUpstream (the supplier returned something unusable).
-func (p *Proxy) pickUpstream(t Target, attempt int, avoid string) (*upstream, error) {
+// pickUpstream asks the supplier for an upstream. attempt counts from 1; avoid
+// is the addr that just failed (a retry prefers a different one); spent names
+// the pools that answered 402 to this request and must not be asked again. A
+// returned error is one of errNoUpstream (nothing available, or a loop back to
+// this proxy) or errBadUpstream (the supplier returned something unusable).
+func (p *Proxy) pickUpstream(t Target, attempt int, avoid string, spent ...string) (*upstream, error) {
 	if p.cfg.Supplier == nil && p.cfg.RouteSelection == nil {
 		return nil, errNoUpstream
 	}
@@ -65,7 +68,13 @@ func (p *Proxy) pickUpstream(t Target, attempt int, avoid string) (*upstream, er
 			raw = rawURL.String()
 			routeSelection = &selected
 		} else if selector, ok := p.cfg.Supplier.(proxysupplier.WebshareDefaultSelector); ok {
-			selected, err := selector.SelectDefaultPool()
+			var selected proxysupplier.WebshareSelection
+			var err error
+			if failover, can := p.cfg.Supplier.(proxysupplier.WebshareSpentFailover); can && len(spent) > 0 {
+				selected, err = failover.SelectDefaultPoolExcluding(spent...)
+			} else {
+				selected, err = selector.SelectDefaultPool()
+			}
 			if err != nil {
 				return nil, errNoUpstream
 			}
@@ -191,6 +200,45 @@ func (p *Proxy) markResult(up *upstream, ok bool) {
 	if rr, is := p.cfg.Supplier.(proxysupplier.ResultReporter); is {
 		rr.MarkResult(up.addr, ok)
 	}
+}
+
+// markSpent tells a pool supplier that up's proxy answered 402 and returns the
+// id of that pool, or "" when there is no pool to mark (a supplier without
+// pools, or a pinned route).
+func (p *Proxy) markSpent(up *upstream) string {
+	if up.selection == nil {
+		return ""
+	}
+	failover, ok := p.cfg.Supplier.(proxysupplier.WebshareSpentFailover)
+	if !ok {
+		return ""
+	}
+	failover.MarkSelectionSpent(*up.selection)
+	return up.selection.PoolID
+}
+
+// otherAccount picks where a request goes after refused answered 402 (pool is
+// what markSpent returned): a pool that has not refused it, or, without pools,
+// an upstream with other credentials, because a 402 is an answer about the
+// account and another address of the same account would repeat it. It returns
+// nil when there is none. With pools every call adds one to spent, so a request
+// cannot go round them twice.
+func (p *Proxy) otherAccount(t Target, tried int, refused *upstream, pool string, spent *[]string) *upstream {
+	if pool != "" {
+		*spent = append(*spent, pool)
+	}
+	next, err := p.pickUpstream(t, tried+1, refused.addr, *spent...)
+	switch {
+	case err != nil:
+		return nil
+	case pool == "":
+		if next.auth == refused.auth {
+			return nil
+		}
+	case next.selection == nil || slices.Contains(*spent, next.selection.PoolID):
+		return nil
+	}
+	return next
 }
 
 // dialUpstream opens the TCP connection to the upstream proxy. This is the only

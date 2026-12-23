@@ -1,5 +1,7 @@
 package proxysupplier
 
+import "log"
+
 // New reads PROXY_SUPPLIER (and related vars) from the environment and returns
 // the matching Supplier. It is a convenience wrapper for EnvConfig + NewFromConfig.
 func New() Supplier {
@@ -56,8 +58,11 @@ func NewFromConfig(cfg Config) Supplier {
 		ws := newWebshareMultiSupplier(cfg.WebsharePoolsFile, rules, cfg.WebshareDefaultPoolID)
 		if m, ok := ws.(*webshareMultiSupplier); ok {
 			m.SetWebsharePacing(cfg.WebsharePacing)
+			m.setPoolPolicy(cfg.WebsharePoolPriority, cfg.WebsharePoolReserveGB)
 			if cfg.WebshareQuotaPoll {
 				m.startQuotaPolling()
+			} else if m.gated {
+				log.Printf("proxysupplier: webshare quota polling is off, so no pool reserve can be applied")
 			}
 		}
 		return ws

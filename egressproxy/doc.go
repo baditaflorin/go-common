@@ -69,6 +69,19 @@
 // 5xx for a dead target rather than a bad exit IP, so good IPs are not put in
 // cooldown.
 //
+// # A spent plan (402)
+//
+// A 402 to CONNECT is the upstream proxy saying its plan is out of bandwidth or
+// unusable. With a webshare_multi supplier the pool is marked
+// (proxysupplier.WebshareSpentFailover) and the same request goes to the next
+// pool, without using up the retry above; only when no pool is left is the 402
+// relayed. Without pools the request is retried once, on an upstream with other
+// credentials if the supplier has one. A plain HTTP 402 counts only when it
+// carries Webshare's X-Webshare-Error-Reason header (otherwise it is the
+// target's answer, relayed as any other), and only a body-less GET, HEAD or
+// OPTIONS is sent again. Neither is a verdict on the exit IP. A pinned
+// RouteSelection has no other route: its 402 is relayed.
+//
 // # Limits
 //
 // MaxConns (256) concurrent client connections, the excess answered 503 at

@@ -45,8 +45,9 @@ closed when no DC address is available. Consumers that own policy and retry
 budgets can type-assert `WebsharePoolSelector`, select a class or named pool,
 and report the result against the exact `WebshareSelection`. Residential
 selection is always explicit and should be made only by the consumer's own
-typed fallback policy. The shared supplier does not retry requests or decide
-when a consumer may use a more expensive pool.
+typed fallback policy. The shared supplier does not decide when a consumer may
+use a more expensive pool, and the only request it sends again is one a proxy
+refused with 402 (see "A spent plan (402)").
 
 `WEBSHARE_DEFAULT_POOL_ID` is an optional process-level route pin for services
 that need a named DC profile. It must match a configured `class: "dc"` pool;
@@ -78,8 +79,8 @@ come from the account API, and a router can weight pools by what is left.
 Quota polling is **on** when the supplier is built from the environment
 (`proxysupplier.New()` / `EnvConfig()`) and off when `WEBSHARE_QUOTA_POLL` is
 `off`, `false`, `0`, `no` or `disabled`. A hand-built `Config` leaves it off
-unless `WebshareQuotaPoll` is set. It is read-only, changes no selection and
-exports through the same path as the other `proxysupplier_webshare_pool_*`
+unless `WebshareQuotaPoll` is set. It is read-only, changes no selection unless
+a pool priority or reserve is configured, and exports through the same path as the other `proxysupplier_webshare_pool_*`
 gauges: the supplier `NewFromConfig` returns for `webshare_multi`. A
 `RouteRouter` builds private suppliers that nothing exports (they do not poll
 quota), and a single `webshare_direct` supplier has no pool identity to label
@@ -98,13 +99,12 @@ no goroutine per account; the pools' pollers refresh it on demand.
 | Metric (labels `service, pool, account, class`) | Meaning |
 | --- | --- |
 | `proxysupplier_webshare_pool_bandwidth_used_bytes` | `bandwidth_total`, bytes, whole plan, current term |
-| `proxysupplier_webshare_pool_bandwidth_limit_bytes` | `bandwidth_limit` x 1e9 |
+| `proxysupplier_webshare_pool_bandwidth_limit_bytes` | `bandwidth_limit` x 2^30 |
 | `proxysupplier_webshare_pool_bandwidth_sample_age_seconds` | seconds since the used sample was read |
 
-`bandwidth_limit` is in GB. Whether Webshare means 1e9 or 2^30 bytes is
-unconfirmed; the limit is taken as **GB = 1e9 bytes** (a GiB reading would make
-every limit 7.4% larger, so remaining quota is slightly understated, never
-overstated). The metric help says so.
+`bandwidth_limit` is in GB, and Webshare's **GB is 2^30 bytes**, as its own
+dashboard counts. Up to go-common 0.143.x it was taken as 1e9 bytes, which read
+every limit about 7% low. The metric help says so.
 
 A series is **absent, never zero**, when the reading cannot be trusted. Used and
 limit are absent while the plan is not `status: active` (or is not in the
@@ -157,8 +157,74 @@ Traps, found against the live API on 2026-12-09, and what the code does about ea
   aggregate calls and 0.4 account calls a minute; five replicas of that is about
   12 a minute on top of their catalog refreshes. The proxy-list endpoint did return a 429 on
   2026-10-17 (see the refresh retry notes in `supplier_webshare_direct.go`).
-- Not confirmed: what `bandwidth_total` does at the cap, what it reads right
-  after the term rolls over, and whether Webshare's GB is 1e9 or 2^30 bytes.
+- Not confirmed: what `bandwidth_total` does at the cap and what it reads right
+  after the term rolls over.
+
+## Choosing pools by remaining bandwidth
+
+Two variables rank the pools. Both are unset by default, and then selection is
+the weighted round-robin described above.
+
+```sh
+WEBSHARE_POOL_PRIORITY=dc-legacy=1,dc-quality=2   # lowest number first
+WEBSHARE_POOL_RESERVE_GB=dc-legacy=100            # GB of 2^30 bytes to keep
+```
+
+The same settings are `Config.WebsharePoolPriority` and
+`Config.WebsharePoolReserveGB`. They are **not** fields of the pools file: that
+file is parsed strictly, so a new field would make every service built with an
+older go-common that reads the same file fail closed.
+
+Each selection picks the lowest priority number among the pools that have more
+than their reserve left and have an eligible address. Equal priorities share by
+weight. A pool that is not named has priority 0 (the most preferred), so name
+every DC pool; the reserve defaults to 0.
+
+- A pool with no more than its reserve left is used only when no pool above its
+  reserve can serve. It is never refused: if every pool is below its reserve they
+  are still used, in priority order. A wrong usage figure cannot stop traffic.
+- A pool without a trusted reading (quota polling off, a stale sample, an
+  unlimited plan, a plan that is not listed) counts as having quota left.
+- The reserve needs quota polling. The reading is one to two minutes behind and
+  every service shares the plan, so leave room for that in the reserve.
+- With `WEBSHARE_DEFAULT_POOL_ID` set the default route stays on that pool,
+  whatever its priority, reserve or state. `RouteRouter` and pinned
+  `RouteSelection` routes have no ranking.
+- An entry that cannot be used (unknown pool id, not a number, negative) is
+  logged once at start and ignored; it does not stop the supplier.
+
+`WebsharePoolState.BelowReserve` and
+`proxysupplier_webshare_pool_below_reserve` say which pools are ranked down.
+
+## A spent plan (402)
+
+Webshare's proxy answers **402** when a plan is out of bandwidth or cannot be
+used. This works with no configuration:
+
+- The pool is marked spent and becomes a last resort for 5 minutes. After that it
+  takes its normal place again: a plan that is still spent refuses the next
+  request (which moves on) and is marked again; a renewed one simply works. A
+  successful request made through the pool after the refusal ends the mark at
+  once. No restart is needed.
+- The refused request is sent again through the next pool, each pool at most
+  once. When no pool is left the caller gets the proxy's 402.
+- **CONNECT** (all HTTPS): the answer is always the proxy's own, and nothing of
+  the request has left the process, so any method is retried. An `http.Client`
+  from `HTTPClient` retries a request with a body only if `GetBody` can produce
+  it again (`http.NewRequest` sets that for byte and string readers).
+- **Plain HTTP**: a 402 counts only with the `X-Webshare-Error-Reason` header;
+  otherwise it is the target's own answer and nothing happens. Only a body-less
+  GET, HEAD or OPTIONS is sent again, but the pool is marked for any method. The
+  header name is taken from Webshare's API documentation and has not been seen
+  from the live proxy.
+- `HTTPClientForSelection` stays on its selection: the pool is marked and the
+  caller gets the refusal.
+
+`egressproxy` does the same with this supplier. A caller that sends requests
+itself uses `WebshareSpentFailover` (`MarkSelectionSpent`,
+`SelectDefaultPoolExcluding`) and, for plain HTTP,
+`IsWebsharePlanSpentResponse`. `WebsharePoolState.Spent` and
+`proxysupplier_webshare_pool_spent` show the mark.
 
 ## Outcome kinds, ASN exclusion, pacing and capacity
 

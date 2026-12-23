@@ -3,6 +3,20 @@
   "note": "Generated from CHANGELOG.md by `go run ./scripts/whatchanged -gen`; do not edit by hand. The grammar is in docs/releasing.md.",
   "changes": [
     {
+      "version": "v0.144.0",
+      "date": "2026-12-23",
+      "class": "breaking",
+      "qualifier": "behavioural",
+      "summary": "A proxy's 402 (plan spent) now moves the request to another pool (webshare_multi, egressproxy) instead of reaching the caller. Check anything that alerts or acts on a 402."
+    },
+    {
+      "version": "v0.144.0",
+      "date": "2026-12-23",
+      "class": "breaking",
+      "qualifier": "behavioural",
+      "summary": "Webshare plan limits are now GB = 2^30 bytes, so LimitBytes and the bandwidth_limit_bytes gauge read 7.4% higher. Check remaining-quota thresholds in alerts and dashboards."
+    },
+    {
       "version": "v0.142.1",
       "date": "2026-12-11",
       "class": "behavioural",

@@ -147,7 +147,15 @@ type fakeUpstream struct {
 	authHeaders    []string
 	plain          []seenRequest
 	upgrades       []http.Header
-	connectStatus  int // answer CONNECT with this status instead of tunnelling
+	connectStatus  int    // answer CONNECT with this status instead of tunnelling
+	plainStatus    int    // answer plain requests with this status
+	plainReason    string // and, when set, as the proxy's own error (Webshare's header)
+}
+
+func (f *fakeUpstream) setPlainAnswer(code int, webshareReason string) {
+	f.mu.Lock()
+	f.plainStatus, f.plainReason = code, webshareReason
+	f.mu.Unlock()
 }
 
 func newFakeUpstream(t *testing.T, user, pass string) *fakeUpstream {
@@ -274,7 +282,16 @@ func (f *fakeUpstream) servePlain(w http.ResponseWriter, r *http.Request) {
 		Method: r.Method, URL: r.URL.String(), Host: r.Host,
 		Header: r.Header.Clone(), Body: string(body), TE: r.TransferEncoding,
 	})
+	status, reason := f.plainStatus, f.plainReason
 	f.mu.Unlock()
+	if status != 0 {
+		if reason != "" {
+			w.Header().Set("X-Webshare-Error-Reason", reason)
+		}
+		w.WriteHeader(status)
+		fmt.Fprintf(w, "answered %d", status)
+		return
+	}
 	// Headers the proxy must not pass on to the browser.
 	w.Header().Set("Proxy-Authenticate", `Basic realm="leak"`)
 	w.Header().Set("Keep-Alive", "timeout=5")
