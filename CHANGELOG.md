@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.145.0] - 2026-12-24
+
+### Changed
+
+- **BREAKING (behavioural):** `ua.Build` now points at the public page about the fleet's visits, `https://domainscope.scrapetheworld.org/bot` (the new constant `ua.BotPageURL`), not at `https://github.com/baditaflorin/<serviceID>`. The leading `<serviceID>/<version>` is unchanged.
+  - Why: the service repositories are private, so the old link was a 404 for the site owner who found it in a server log and wanted to know who was visiting or to ask for it to stop.
+  - Release this only once that page is live, and check anything outside this library that matches the old link.
+  - summary: The User-Agent link now opens a public page about our visits. Anything that matched `github.com/baditaflorin/<service>` in a User-Agent needs updating.
+
 ## [0.144.0] - 2026-12-23
 
 ### Added
