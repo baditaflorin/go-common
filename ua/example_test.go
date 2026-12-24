@@ -8,5 +8,5 @@ import (
 
 func ExampleBuild() {
 	fmt.Println(ua.Build("go_example", "v1.2.3"))
-	// Output: go_example/v1.2.3 (+https://github.com/baditaflorin/go_example)
+	// Output: go_example/v1.2.3 (+https://domainscope.scrapetheworld.org/bot)
 }

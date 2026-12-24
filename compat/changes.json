@@ -3,6 +3,13 @@
   "note": "Generated from CHANGELOG.md by `go run ./scripts/whatchanged -gen`; do not edit by hand. The grammar is in docs/releasing.md.",
   "changes": [
     {
+      "version": "v0.145.0",
+      "date": "2026-12-24",
+      "class": "breaking",
+      "qualifier": "behavioural",
+      "summary": "The User-Agent link now opens a public page about our visits. Anything that matched `github.com/baditaflorin/<service>` in a User-Agent needs updating."
+    },
+    {
       "version": "v0.144.0",
       "date": "2026-12-23",
       "class": "breaking",

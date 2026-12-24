@@ -10,7 +10,7 @@ import (
 func TestBuild(t *testing.T) {
 	t.Parallel()
 	got := ua.Build("go_api_extractor", "1.2.1")
-	want := "go_api_extractor/1.2.1 (+https://github.com/baditaflorin/go_api_extractor)"
+	want := "go_api_extractor/1.2.1 (+https://domainscope.scrapetheworld.org/bot)"
 	if got != want {
 		t.Errorf("Build() = %q, want %q", got, want)
 	}
