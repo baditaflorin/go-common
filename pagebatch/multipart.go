@@ -39,6 +39,13 @@ func Encode(documents []Document) (string, []byte, error) {
 		return "", nil, ErrInvalidDocument
 	}
 	var data bytes.Buffer
+	// Most batches contain several page-sized bodies. Reserve their combined
+	// bounded size once rather than repeatedly growing and copying the entire
+	// accumulated multipart payload as each page is appended. If the estimate
+	// exceeds the wire limit, keep the existing incremental validation path.
+	if size := encodedBufferEstimate(documents); size > 0 {
+		data.Grow(size)
+	}
 	writer := multipart.NewWriter(&data)
 	for i, document := range documents {
 		if len(document.Body) > MaxRequestBytes-data.Len() {
@@ -84,6 +91,29 @@ func Encode(documents []Document) (string, []byte, error) {
 	}
 	contentType := mime.FormatMediaType("multipart/mixed", map[string]string{"boundary": writer.Boundary()})
 	return contentType, data.Bytes(), nil
+}
+
+// encodedBufferEstimate is only a capacity hint. Encode still validates every
+// field and the exact final wire size, including boundaries, before returning.
+func encodedBufferEstimate(documents []Document) int {
+	// Allow for the writer's fixed boundary and per-part framing.
+	n := 256 * (len(documents) + 1)
+	for _, document := range documents {
+		if len(document.Body) > MaxRequestBytes-n {
+			return 0
+		}
+		n += len(document.Body)
+		for key, values := range document.Header {
+			for _, value := range values {
+				remaining := MaxRequestBytes - n
+				if remaining < 4 || len(key) > remaining-4 || len(value) > remaining-4-len(key) {
+					return 0
+				}
+				n += len(key) + len(value) + 4
+			}
+		}
+	}
+	return n
 }
 
 // Decode requires an independent reply for every input and restores request
