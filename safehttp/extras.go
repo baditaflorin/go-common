@@ -49,6 +49,22 @@ type traceFields struct {
 	Err        string
 }
 
+// normalized recovers valid net/http defaults. A missing producer or
+// target cannot be attributed and should never reach the collector.
+func (s traceFields) normalized(fallback string) (traceFields, bool) {
+	s.Caller = strings.TrimSpace(s.Caller)
+	if s.Caller == "" {
+		s.Caller = strings.TrimSpace(fallback)
+	}
+	if s.Method == "" {
+		s.Method = http.MethodGet
+	}
+	if s.Path == "" {
+		s.Path = "/"
+	}
+	return s, s.Caller != "" && strings.TrimSpace(s.Host) != ""
+}
+
 // callerFromUA pulls the leading "<service-id>" slug out of a
 // ua.Build-shaped User-Agent string (which is
 // "<service-id>/<version> (...)"). Returns "" if the input is empty

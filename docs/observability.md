@@ -315,7 +315,7 @@ the package source and fails without one) and rows here. The standard `go_*` and
 `process_*` runtime collectors are client_golang's, constant per process, and have no
 rows.
 
-All rows together come to 497,212; the three HTTP histogram and counter rows alone
+All rows together come to 497,220; the three HTTP histogram and counter rows alone
 are 483,160 of that, because `route` is capped per label, not per
 `(method, route)` pair: 514 routes by 10 methods is 5,140 pairs, each costing 14 and
 12 series in the histograms.
@@ -389,6 +389,10 @@ are 483,160 of that, because `route` is capped per label, not per
 | `proxysupplier_webshare_pool_below_reserve` | pool, account, class | 2,048 | at most 32 configured pools, 32 account labels, and 2 classes |
 | `go_container_*` | - | 1 | twenty cgroup gauges and counters, read at scrape time |
 | `fleet_graph_*` | - | 1 | six sender counters, read at scrape time |
+| `fleet_safehttp_trace_admitted_total` | - | 1 | bounded sender admissions |
+| `fleet_safehttp_trace_dropped_total` | - | 1 | sender full/stopped |
+| `fleet_safehttp_trace_terminal_total` | outcome | 5 | five fixed terminal outcomes |
+| `fleet_safehttp_trace_in_flight` | - | 1 | current sender occupancy |
 | `fleet_credential_expiry_timestamp_seconds` | credential | 17 | 16 credential names (first-come, from `credfile.Open`) and `_other`; only credentials loaded from a file |
 | `fleet_credential_reload_total` | credential, result | 34 | 17 x 2 results (`ok`, `error`) |
 | `fleet_credential_reload_errors_total` | credential, reason | 136 | 17 x 8 reasons (the `credfile.Reason*` list) |

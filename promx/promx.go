@@ -61,6 +61,7 @@ var (
 	autoWebshareMulti *WebshareMultiCollectors
 	autoCgroup        *CgroupCollectors
 	autoGraph         *GraphCollectors
+	autoLegacyTrace   *LegacyTraceCollectors
 	autoCredfile      *CredfileCollectors
 	autoBoundReg      *prometheus.Registry // the registry the singletons are bound to
 )

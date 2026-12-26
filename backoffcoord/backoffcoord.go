@@ -13,8 +13,8 @@
 //
 // Design centre: fail-open, cheap, observable. Consult never blocks
 // beyond the connect+read budget. On any error the response is "wait
-// 0" so callers can proceed; the Observer fires "unreachable" so
-// fleet metrics show the coordinator is degraded.
+// 0" so callers can proceed; the Observer identifies an unreachable
+// coordinator, rejected request, or invalid response for fleet metrics.
 package backoffcoord
 
 import (
@@ -22,7 +22,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -93,7 +92,8 @@ type Failure struct {
 
 // Result is what Consult returns. Wait is what the caller should
 // sleep before retrying. FellOpen is true when the coordinator was
-// unreachable and we returned wait=0 to keep the caller moving.
+// unreachable or returned an invalid decision and we returned wait=0 to
+// keep the caller moving.
 type Result struct {
 	Wait     time.Duration
 	FellOpen bool
@@ -157,27 +157,15 @@ func (c *Client) Consult(ctx context.Context, host string, fail Failure) (*Resul
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		res.FellOpen = true
 		res.Reason = "non-200"
 		return res, nil
 	}
-
-	var dec struct {
-		WaitMS int64 `json:"wait_ms"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<14)).Decode(&dec); err != nil {
+	wait, err := DecodeWait(resp.Body, c.MaxWait)
+	if err != nil {
+		res.FellOpen = true
 		res.Reason = "decode error"
 		return res, nil
-	}
-	if dec.WaitMS <= 0 {
-		return res, nil
-	}
-	wait := time.Duration(dec.WaitMS) * time.Millisecond
-	cap := c.MaxWait
-	if cap <= 0 {
-		cap = defaultMaxWait
-	}
-	if wait > cap {
-		wait = cap
 	}
 	res.Wait = wait
 	return res, nil
@@ -207,7 +195,8 @@ type Observer interface {
 }
 
 // Event is the per-Consult payload handed to an Observer. Outcome is
-// one of: "no_wait", "waited", "unreachable".
+// one of: "no_wait", "waited", "unreachable", "rejected",
+// "invalid_response".
 type Event struct {
 	Host           string
 	Outcome        string
@@ -217,6 +206,10 @@ type Event struct {
 
 func outcomeFromResult(r *Result) string {
 	switch {
+	case r.FellOpen && r.Reason == "non-200":
+		return "rejected"
+	case r.FellOpen && r.Reason == "decode error":
+		return "invalid_response"
 	case r.FellOpen:
 		return "unreachable"
 	case r.Wait > 0:

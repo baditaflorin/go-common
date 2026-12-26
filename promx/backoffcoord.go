@@ -14,7 +14,7 @@ import (
 //	backoffcoord_consult_latency_seconds{service}
 //	backoffcoord_wait_seconds{service, host}
 //
-// "outcome" is one of: no_wait, waited, unreachable.
+// "outcome" is one of: no_wait, waited, unreachable, rejected, invalid_response.
 type BackoffCoordCollectors struct {
 	service string
 	cap     *BoundedLabel

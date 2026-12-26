@@ -3,6 +3,20 @@
   "note": "Generated from CHANGELOG.md by `go run ./scripts/whatchanged -gen`; do not edit by hand. The grammar is in docs/releasing.md.",
   "changes": [
     {
+      "version": "v0.146.0",
+      "date": "2026-12-26",
+      "class": "breaking",
+      "qualifier": "behavioural",
+      "summary": "Backoff clients honor valid coordinator delays and distinguish rejected/invalid replies from zero waits; check actual delay, retry rate and consultation outcomes on rollout."
+    },
+    {
+      "version": "v0.146.0",
+      "date": "2026-12-26",
+      "class": "breaking",
+      "qualifier": "behavioural",
+      "summary": "Legacy trace sender normalizes root paths, validates required fields and exposes delivery outcome metrics; check collector acceptance and client identity after bump."
+    },
+    {
       "version": "v0.145.0",
       "date": "2026-12-24",
       "class": "breaking",
