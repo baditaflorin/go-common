@@ -2,12 +2,13 @@
 # scripts/coverage-ratchet.sh --update raises them (measured minus 2, rounded down) and never lowers one.
 agent 85
 apikey 83
-backoffcoord 56
+backoffcoord 69
 bootgate 94
 botwall 96
 browserheaders 93
 cache 98
 capturestore 75
+capturestore/readthrough 67
 cgroup 75
 chromeguard 87
 circuitbreaker 74
@@ -18,6 +19,7 @@ config 89
 credentiallease 73
 credentiallease/broker 69
 credfile 91
+croncheckpoint 72
 dataformat 85
 dbx 73
 degraded 77
