@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.146.0] - 2026-12-26
+
+### Fixed
+
+- **BREAKING (behavioural):** Both Backoff Coordinator client paths now honor the canonical success envelope and compatible flat `wait_ms` responses. Previously, a valid positive decision in `data.wait_ms` could become a zero delay. Rejected and invalid responses have distinct outcomes, and consult latency is measured separately from the advised delay. Existing wait caps and fail-open behavior on consultation failure remain. The corrected delay can increase intentional wait time for callers that previously ignored it.
+  - summary: Backoff clients honor valid coordinator delays and distinguish rejected/invalid replies from zero waits; check actual delay, retry rate and consultation outcomes on rollout.
+- **BREAKING (behavioural):** The optional legacy Call Tracer sender normalizes an empty root URL path to `/`, validates the span before sending it, uses configured identity fallback when available, and records confirmed acceptance, rejection, failure, invalid and unconfirmed results. Invalid traces are dropped with a reason and permanent contract errors are not retried. Check trace delivery and the new bounded counters when adopting this release.
+  - summary: Legacy trace sender normalizes root paths, validates required fields and exposes delivery outcome metrics; check collector acceptance and client identity after bump.
+
+### Added
+
+- Replay tests covering the actual coordinator and collector wire contracts, response bounds, wait caps, repeat failures, and metric outcome coverage. Both server/client compatibility directions were exercised for the tracer against legacy pinned consumers.
+
 ## [0.145.0] - 2026-12-24
 
 ### Changed
