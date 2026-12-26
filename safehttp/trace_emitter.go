@@ -12,8 +12,14 @@ var defaultLegacyTraceEmitter = newLegacyTraceEmitter(legacyTraceConcurrency)
 // TraceEmissionStats describes the legacy WithTraceCollector sender. OpenTelemetry
 // exporters and graph batching have their own lifecycle and counters.
 type TraceEmissionStats struct {
-	InFlight int
-	Dropped  uint64
+	InFlight    int
+	Admitted    uint64
+	Dropped     uint64
+	Accepted    uint64
+	Rejected    uint64
+	Failed      uint64
+	Invalid     uint64
+	Unconfirmed uint64
 }
 
 // TraceEmissionSnapshot returns current legacy trace emission resource counters.
@@ -25,11 +31,21 @@ func TraceEmissionSnapshot() TraceEmissionStats { return defaultLegacyTraceEmitt
 // stop sending requests. It does not shut down OpenTelemetry or graph exporters.
 func ShutdownTraceEmission(ctx context.Context) error { return defaultLegacyTraceEmitter.shutdown(ctx) }
 
+type traceOutcome string
+
+const (
+	traceAccepted    traceOutcome = "accepted"
+	traceRejected    traceOutcome = "rejected"
+	traceFailed      traceOutcome = "failed"
+	traceInvalid     traceOutcome = "invalid"
+	traceUnconfirmed traceOutcome = "unconfirmed"
+)
+
 type legacyTraceEmitter struct {
 	mu         sync.Mutex
 	limit      int
 	inFlight   int
-	dropped    uint64
+	stats      TraceEmissionStats
 	stopped    bool
 	doneClosed bool
 	ctx        context.Context
@@ -46,17 +62,30 @@ func (e *legacyTraceEmitter) acquire() (context.Context, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stopped || e.inFlight >= e.limit {
-		e.dropped++
+		e.stats.Dropped++
 		return nil, false
 	}
 	e.inFlight++
+	e.stats.Admitted++
 	return e.ctx, true
 }
 
-func (e *legacyTraceEmitter) release() {
+func (e *legacyTraceEmitter) release(outcome traceOutcome) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.inFlight--
+	switch outcome {
+	case traceAccepted:
+		e.stats.Accepted++
+	case traceRejected:
+		e.stats.Rejected++
+	case traceInvalid:
+		e.stats.Invalid++
+	case traceUnconfirmed:
+		e.stats.Unconfirmed++
+	default:
+		e.stats.Failed++
+	}
 	e.closeDoneLocked()
 }
 
@@ -70,7 +99,9 @@ func (e *legacyTraceEmitter) closeDoneLocked() {
 func (e *legacyTraceEmitter) snapshot() TraceEmissionStats {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return TraceEmissionStats{InFlight: e.inFlight, Dropped: e.dropped}
+	stats := e.stats
+	stats.InFlight = e.inFlight
+	return stats
 }
 
 func (e *legacyTraceEmitter) shutdown(ctx context.Context) error {
@@ -96,5 +127,9 @@ func (t *extrasTransport) queueTrace(fields traceFields) {
 	if !ok {
 		return
 	}
-	go func() { defer emitter.release(); t.emitTrace(ctx, fields) }()
+	go func() {
+		outcome := traceFailed
+		defer func() { emitter.release(outcome) }()
+		outcome = t.emitTrace(ctx, fields)
+	}()
 }

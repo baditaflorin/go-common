@@ -18,7 +18,9 @@ import (
 
 	"github.com/baditaflorin/go-common/backoffcoord"
 	"github.com/baditaflorin/go-common/egress"
+	"github.com/baditaflorin/go-common/graph"
 	"github.com/baditaflorin/go-common/header"
+	"github.com/baditaflorin/go-common/response"
 )
 
 // coordinatorClient is the shared HTTP client for the fleet coordinator and
@@ -509,14 +511,33 @@ func (t *extrasTransport) consultBackoff(parentCtx context.Context, host string,
 	}
 }
 
-func (t *extrasTransport) emitTrace(parent context.Context, s traceFields) {
+// emitTrace attempts delivery once; tracing must remain fail-open and
+// must not retry a rejected payload. The outcome is counted separately
+// from the caller's outbound HTTP status.
+func (t *extrasTransport) emitTrace(parent context.Context, s traceFields) (outcome traceOutcome) {
+	outcome = traceFailed
 	defer func() {
-		// Belt-and-braces: a panicking trace emit must never
-		// crash the calling service.
-		if r := recover(); r != nil {
-			t.maybeLogTraceErr("panic: %v", r)
+		// Belt-and-braces: a panicking trace emit must never crash the
+		// calling service or leak a panic value into logs.
+		if recover() != nil {
+			t.maybeLogTraceErr("panic")
+			outcome = traceFailed
 		}
 	}()
+
+	// The configured UA is retained when present. For clients without
+	// one, the local process's configured graph identity is available
+	// even when the caller constructed its client before server.New.
+	fallback := ""
+	if strings.TrimSpace(s.Caller) == "" {
+		fallback = graph.ServiceID()
+	}
+	var valid bool
+	s, valid = s.normalized(fallback)
+	if !valid {
+		t.maybeLogTraceErr("missing producer or target")
+		return traceInvalid
+	}
 
 	// Tracer expects {"spans":[{...}]} with from_service/to_service
 	// fields and an opaque trace_id/span_id. We mint a synthetic
@@ -538,31 +559,62 @@ func (t *extrasTransport) emitTrace(parent context.Context, s traceFields) {
 	}
 	body, err := json.Marshal(map[string]any{"spans": []any{span}})
 	if err != nil {
-		t.maybeLogTraceErr("marshal: %v", err)
-		return
+		t.maybeLogTraceErr("marshal")
+		return traceFailed
 	}
 
 	ctx, cancel := context.WithTimeout(parent, coordinatorConnectTimeout+coordinatorReadTimeout)
 	defer cancel()
 
-	cli := coordinatorClient
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.traceURL+"/traces", bytes.NewReader(body))
 	if err != nil {
-		t.maybeLogTraceErr("newrequest: %v", err)
-		return
+		t.maybeLogTraceErr("new request")
+		return traceFailed
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Fleet-Trace-Contract", "2")
 	setServiceKey(req)
-	resp, err := cli.Do(req)
+	resp, err := coordinatorClient.Do(req)
 	if err != nil {
-		t.maybeLogTraceErr("post: %v", err)
-		return
+		t.maybeLogTraceErr("post failed")
+		return traceFailed
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<14))
-	if resp.StatusCode >= 400 {
-		t.maybeLogTraceErr("collector returned %d", resp.StatusCode)
+	body, err = io.ReadAll(io.LimitReader(resp.Body, 1<<14))
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		t.maybeLogTraceErr("collector rejected request (%d)", resp.StatusCode)
+		return traceRejected
 	}
+	if resp.StatusCode >= 500 {
+		t.maybeLogTraceErr("collector failed (%d)", resp.StatusCode)
+		return traceFailed
+	}
+	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || !traceAcknowledged(body) {
+		t.maybeLogTraceErr("collector acknowledgement unconfirmed")
+		return traceUnconfirmed
+	}
+	return traceAccepted
+}
+
+// traceAcknowledged accepts the canonical response envelope and the legacy
+// bare accepted-count response, without treating any arbitrary 2xx as delivery.
+func traceAcknowledged(body []byte) bool {
+	var wire struct {
+		Status   string          `json:"status"`
+		Accepted *int            `json:"accepted"`
+		Data     json.RawMessage `json:"data"`
+		Error    json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &wire) != nil {
+		return false
+	}
+	if wire.Status == "" && len(wire.Data) == 0 && len(wire.Error) == 0 {
+		return wire.Accepted != nil && *wire.Accepted == 1
+	}
+	var ack struct {
+		Accepted int `json:"accepted"`
+	}
+	return wire.Status == "success" && response.DecodeDataBytes(body, &ack) == nil && ack.Accepted == 1
 }
 
 // maybeLogTraceErr rate-limits trace-emit failure logs to at most

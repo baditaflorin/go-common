@@ -38,6 +38,7 @@ func AutoWire(serviceID, version string) (*EgressCollectors, *HTTPCollectors, *A
 		autoWebshareMulti = nil
 		autoCgroup = nil
 		autoGraph = nil
+		autoLegacyTrace = nil
 		autoCredfile = nil
 		autoBoundReg = reg
 	}
@@ -114,6 +115,9 @@ func AutoWire(serviceID, version string) (*EgressCollectors, *HTTPCollectors, *A
 	}
 	if autoGraph == nil {
 		autoGraph = NewGraphCollectors(reg, ServiceID())
+	}
+	if autoLegacyTrace == nil {
+		autoLegacyTrace = NewLegacyTraceCollectors(reg)
 	}
 	if autoCredfile == nil {
 		autoCredfile = NewCredfileCollectors(reg, ServiceID())

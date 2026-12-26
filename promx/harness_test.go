@@ -101,7 +101,7 @@ func harnessCases() []harnessCase {
 	return []harnessCase{
 		httpCase(), egressCase(), fleetFetchCase(), backoffCase(), backoffCoordCase(), rateCoordCase(),
 		degradedCase(), authCase(), adminCase(), selftestCase(), depCase(), policyCase(), envelopeCase(),
-		circuitCase(), workpoolCase(), loadshedCase(), webshareCase(), cgroupCase(), graphCase(), credfileCase(), buildInfoCase(),
+		circuitCase(), workpoolCase(), loadshedCase(), webshareCase(), cgroupCase(), graphCase(), legacyTraceCase(), credfileCase(), buildInfoCase(),
 		webshareMultiCase(),
 	}
 }
@@ -633,6 +633,16 @@ func graphCase() harnessCase {
 			"fleet_graph_batches_sent_spiffe_total", "fleet_graph_batches_spiffe_fallback_total",
 		},
 		func(reg prometheus.Registerer) *GraphCollectors { return NewGraphCollectors(reg, "svc") }, nil)
+}
+
+func legacyTraceCase() harnessCase {
+	return newCase("legacy_trace", []string{"NewLegacyTraceCollectors"},
+		[]string{"fleet_safehttp_trace_admitted_total", "fleet_safehttp_trace_dropped_total", "fleet_safehttp_trace_terminal_total", "fleet_safehttp_trace_in_flight"},
+		NewLegacyTraceCollectors,
+		func(t testing.TB, r promxtest.Report) {
+			// No request-derived labels; all five terminal outcomes exist at startup.
+			wantValues(t, r, "fleet_safehttp_trace_terminal_total", "outcome", 5)
+		})
 }
 
 func buildInfoCase() harnessCase {
