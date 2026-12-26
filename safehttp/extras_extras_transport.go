@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/baditaflorin/go-common/backoffcoord"
 	"github.com/baditaflorin/go-common/egress"
 	"github.com/baditaflorin/go-common/header"
 )
@@ -235,21 +236,13 @@ func (t *extrasTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// consult the backoff coordinator. Fail-open on any error.
 	if t.backoffURL != "" {
 		if fail, ok := t.recentFailure(host); ok {
-			start := time.Now()
-			waited := t.consultBackoff(req.Context(), host, fail)
+			waited, outcome, latency := t.consultBackoff(req.Context(), host, fail)
 			if obs := DefaultBackoffObserver(); obs != nil {
-				outcome := "consulted_no_wait"
-				switch {
-				case waited < 0:
-					outcome = "unreachable"
-				case waited > 0:
-					outcome = "consulted_waited"
-				}
 				obs.ObserveBackoff(BackoffEvent{
 					Host:           host,
 					PriorStatus:    fail.status,
 					Outcome:        outcome,
-					ConsultLatency: time.Since(start),
+					ConsultLatency: latency,
 					Waited:         waited,
 				})
 			}
@@ -460,11 +453,11 @@ func (t *extrasTransport) storeFailureLocked(host string, failure hostFailure) {
 	t.hostState[host] = failure
 }
 
-// consultBackoff POSTs the coordinator and sleeps up to wait_ms
-// (capped by maxBackoffSleep). Bounded by coordinatorConnectTimeout
-// + coordinatorReadTimeout overall so a hung coordinator never
-// escalates to the caller.
-func (t *extrasTransport) consultBackoff(parentCtx context.Context, host string, fail hostFailure) (waited time.Duration) {
+// consultBackoff POSTs the coordinator within its connect+read budget,
+// then sleeps up to wait_ms (capped by maxBackoffSleep). The reported
+// consultation latency excludes the intentional backoff delay.
+func (t *extrasTransport) consultBackoff(parentCtx context.Context, host string, fail hostFailure) (time.Duration, string, time.Duration) {
+	start := time.Now()
 	body := map[string]any{
 		"host": host,
 		"last_response": map[string]any{
@@ -475,10 +468,10 @@ func (t *extrasTransport) consultBackoff(parentCtx context.Context, host string,
 	}
 	buf, err := json.Marshal(body)
 	if err != nil {
-		return -1
+		return 0, "unreachable", time.Since(start)
 	}
 
-	// Hard cap: connect + read budget. Never block beyond this.
+	// Bound the coordinator HTTP request independently of the advised sleep.
 	overall := coordinatorConnectTimeout + coordinatorReadTimeout
 	ctx, cancel := context.WithTimeout(parentCtx, overall)
 	defer cancel()
@@ -486,39 +479,33 @@ func (t *extrasTransport) consultBackoff(parentCtx context.Context, host string,
 	cli := coordinatorClient
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.backoffURL+"/backoff", bytes.NewReader(buf))
 	if err != nil {
-		return -1
+		return 0, "unreachable", time.Since(start)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	setServiceKey(req)
 	resp, err := cli.Do(req)
 	if err != nil {
-		return -1 // fail-open: silent fall-through
+		return 0, "unreachable", time.Since(start) // fail-open: silent fall-through
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0
+		return 0, "rejected", time.Since(start)
 	}
-	var dec struct {
-		WaitMS int64 `json:"wait_ms"`
+	wait, err := backoffcoord.DecodeWait(resp.Body, maxBackoffSleep)
+	if err != nil {
+		return 0, "invalid_response", time.Since(start)
 	}
-	lim := io.LimitReader(resp.Body, 1<<14)
-	if err := json.NewDecoder(lim).Decode(&dec); err != nil {
-		return 0
-	}
-	if dec.WaitMS <= 0 {
-		return 0
-	}
-	wait := time.Duration(dec.WaitMS) * time.Millisecond
-	if wait > maxBackoffSleep {
-		wait = maxBackoffSleep
+	latency := time.Since(start)
+	if wait == 0 {
+		return 0, "consulted_no_wait", latency
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
-		return wait
+		return wait, "consulted_waited", latency
 	case <-parentCtx.Done():
-		return 0
+		return 0, "cancelled", latency
 	}
 }
 

@@ -16,8 +16,9 @@ import (
 //	safehttp_backoff_waited_seconds{service, host}
 //
 // "outcome" is one of: consulted_no_wait, consulted_waited,
-// unreachable. A sustained spike of "unreachable" is the canary for
-// go-fleet-backoff-coordinator being down.
+// unreachable, rejected, invalid_response, cancelled. A sustained spike
+// of "unreachable" is the canary for go-fleet-backoff-coordinator being down;
+// "rejected" and "invalid_response" diagnose wire contract failures.
 type BackoffCollectors struct {
 	service string
 	cap     *BoundedLabel
@@ -42,7 +43,7 @@ func NewBackoffCollectors(reg prometheus.Registerer) *BackoffCollectors {
 		}, []string{"service", "host", "outcome"}),
 		consult: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "safehttp_backoff_consult_latency_seconds",
-			Help:    "Wall-clock duration of the consultation HTTP round-trip.",
+			Help:    "Wall-clock duration of the consultation, excluding the advised delay.",
 			Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5},
 		}, []string{"service"}),
 		waited: prometheus.NewHistogramVec(prometheus.HistogramOpts{

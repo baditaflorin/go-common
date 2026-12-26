@@ -18,11 +18,15 @@ type BackoffObserver interface {
 }
 
 // BackoffEvent is the per-consultation payload handed to a
-// BackoffObserver. Outcome is one of:
+// BackoffObserver. ConsultLatency excludes the intentional sleep. Outcome is
+// one of:
 //
 //	"consulted_no_wait"  — coordinator returned wait_ms=0
 //	"consulted_waited"   — coordinator returned wait_ms>0 and we slept
 //	"unreachable"        — coordinator network failure (fail-open)
+//	"rejected"           — coordinator returned non-200 (fail-open)
+//	"invalid_response"   — invalid or missing decision (fail-open)
+//	"cancelled"          — request cancelled during the advised delay
 type BackoffEvent struct {
 	Host           string
 	PriorStatus    int
