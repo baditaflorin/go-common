@@ -32,6 +32,7 @@ egress 95
 egressproxy 89
 env 77
 errors 76
+fastmatch 94
 fleetfetch 79
 graph 87
 internal/graphidentity 86
