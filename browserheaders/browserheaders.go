@@ -137,108 +137,110 @@ func shareParentDomain(a, b string) bool {
 
 // personas is the rotation pool. Each entry MUST be internally consistent:
 // Chrome/Edge UAs get Sec-Ch-Ua headers; Firefox/Safari MUST NOT.
+// Versions checked 2026-12-29: Chrome 159, Edge 159, Firefox 162, Safari 27.3. A browser that is a year old is itself a
+// bot signal, so move these when the browsers do. TestChromiumPersonasMatchTheirClientHints checks Sec-Ch-Ua follows.
 var personas = []Persona{
-	// --- Chrome 136 / macOS ---
+	// --- Chrome 159 / macOS ---
 	{
 		Family:          FamilyChrome,
-		UserAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+		UserAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.9",
 		AcceptEncoding:  "gzip, deflate, br",
-		SecChUa:         `"Chromium";v="136", "Google Chrome";v="136", "Not.A/Brand";v="99"`,
+		SecChUa:         `"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"`,
 		SecChUaMobile:   "?0",
 		SecChUaPlatform: `"macOS"`,
 		UpgradeInsecure: true,
 	},
-	// --- Chrome 136 / Windows ---
+	// --- Chrome 159 / Windows ---
 	{
 		Family:          FamilyChrome,
-		UserAgent:       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+		UserAgent:       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.9",
 		AcceptEncoding:  "gzip, deflate, br",
-		SecChUa:         `"Chromium";v="136", "Google Chrome";v="136", "Not.A/Brand";v="99"`,
+		SecChUa:         `"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"`,
 		SecChUaMobile:   "?0",
 		SecChUaPlatform: `"Windows"`,
 		UpgradeInsecure: true,
 	},
-	// --- Chrome 135 / Linux ---
+	// --- Chrome 159 / Linux ---
 	{
 		Family:          FamilyChrome,
-		UserAgent:       "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+		UserAgent:       "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.9",
 		AcceptEncoding:  "gzip, deflate, br",
-		SecChUa:         `"Google Chrome";v="135", "Not-A.Brand";v="8", "Chromium";v="135"`,
+		SecChUa:         `"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"`,
 		SecChUaMobile:   "?0",
 		SecChUaPlatform: `"Linux"`,
 		UpgradeInsecure: true,
 	},
-	// --- Edge 136 / Windows (Chromium-based) ---
+	// --- Edge 159 / Windows (Chromium-based) ---
 	{
 		Family:          FamilyChrome,
-		UserAgent:       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36 Edg/136.0.0.0",
+		UserAgent:       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.9",
 		AcceptEncoding:  "gzip, deflate, br",
-		SecChUa:         `"Chromium";v="136", "Microsoft Edge";v="136", "Not.A/Brand";v="99"`,
+		SecChUa:         `"Microsoft Edge";v="159", "Not/A)Brand";v="8", "Chromium";v="159"`,
 		SecChUaMobile:   "?0",
 		SecChUaPlatform: `"Windows"`,
 		UpgradeInsecure: true,
 	},
-	// --- Firefox 138 / macOS (no Sec-Ch-Ua) ---
+	// --- Firefox 162 / macOS (no Sec-Ch-Ua) ---
 	{
 		Family:          FamilyFirefox,
-		UserAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:138.0) Gecko/20100101 Firefox/138.0",
+		UserAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.5",
 		AcceptEncoding:  "gzip, deflate, br",
 		UpgradeInsecure: true,
 	},
-	// --- Firefox 138 / Windows (no Sec-Ch-Ua) ---
+	// --- Firefox 162 / Windows (no Sec-Ch-Ua) ---
 	{
 		Family:          FamilyFirefox,
-		UserAgent:       "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:138.0) Gecko/20100101 Firefox/138.0",
+		UserAgent:       "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.5",
 		AcceptEncoding:  "gzip, deflate, br",
 		UpgradeInsecure: true,
 	},
-	// --- Firefox 137 / Linux ---
+	// --- Firefox 162 / Linux ---
 	{
 		Family:          FamilyFirefox,
-		UserAgent:       "Mozilla/5.0 (X11; Linux x86_64; rv:137.0) Gecko/20100101 Firefox/137.0",
+		UserAgent:       "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.5",
 		AcceptEncoding:  "gzip, deflate, br",
 		UpgradeInsecure: true,
 	},
-	// --- Safari 18.4 / macOS (no Sec-Ch-Ua) ---
+	// --- Safari 27.3 / macOS (no Sec-Ch-Ua) ---
 	{
 		Family:          FamilySafari,
-		UserAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+		UserAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.9",
 		AcceptEncoding:  "gzip, deflate, br",
 		UpgradeInsecure: true,
 	},
-	// --- Safari 18.3 / macOS ---
+	// --- Safari 27.2 / macOS ---
 	{
 		Family:          FamilySafari,
-		UserAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15",
+		UserAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.9",
 		AcceptEncoding:  "gzip, deflate, br",
 		UpgradeInsecure: true,
 	},
-	// --- Chrome 135 / Android (mobile signal) ---
+	// --- Chrome 159 / Android (mobile signal) ---
 	{
 		Family:          FamilyChrome,
-		UserAgent:       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36",
+		UserAgent:       "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
 		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
 		AcceptLanguage:  "en-US,en;q=0.9",
 		AcceptEncoding:  "gzip, deflate, br",
-		SecChUa:         `"Google Chrome";v="135", "Not-A.Brand";v="8", "Chromium";v="135"`,
+		SecChUa:         `"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"`,
 		SecChUaMobile:   "?1",
 		SecChUaPlatform: `"Android"`,
 		UpgradeInsecure: true,

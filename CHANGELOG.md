@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.146.2] - 2026-12-29
+
+### Changed
+
+- `browserheaders`: the personas are today's browsers (Chrome and Edge 159, Firefox 162, Safari 27.3), up from versions of spring 2025. `Sec-Ch-Ua` follows Chromium's own derivation for that version, and the Android persona sends Chrome's reduced user agent (`Android 10; K`).
+
 ## [0.146.1] - 2026-12-28
 
 ### Added
