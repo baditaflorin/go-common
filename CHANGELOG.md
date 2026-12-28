@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.146.1] - 2026-12-28
+
+### Added
+
+- `fastmatch`: a drop-in for `*regexp.Regexp` for patterns that are run over whole web pages, and `Index`, which answers `strings.Contains` for many needles against one text. Both return exactly what the standard library returns. `fastmatch.MustCompile` reads the pattern's syntax tree once and picks a plan (byte searches for `\s+`, `<[^>]+>`, tag names and `<script>…</script>`; trying only where a literal stands; running only on the parts of the input around a required literal or digit run; otherwise the standard engine).
+  - Why: Go's engine reads the whole input, one rune at a time, for any pattern that does not begin with a case-sensitive literal. Five parser services spent 100 to 300 ms of CPU a page that way; with the package their answers on 300 saved home pages are unchanged and they spend 6 to 17 ms.
+  - Stdlib only. Nothing uses it until a caller switches to it.
+  - summary: New package for regexps over whole pages: same results, several times less CPU. Opt-in.
+
 ## [0.146.0] - 2026-12-26
 
 ### Fixed

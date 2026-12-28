@@ -2,7 +2,7 @@
 
 # Package index
 
-83 importable packages, built from each package's doc comment. The import path is `github.com/baditaflorin/go-common/<package>`. To change a summary, edit that package's doc comment and regenerate; CI fails if this file is stale.
+84 importable packages, built from each package's doc comment. The import path is `github.com/baditaflorin/go-common/<package>`. To change a summary, edit that package's doc comment and regenerate; CI fails if this file is stale.
 
 | Package | Summary |
 | --- | --- |
@@ -38,6 +38,7 @@
 | [`egressproxy`](../egressproxy/) | A credential-injecting forward proxy with authenticated shared-listener support. |
 | [`env`](../env/) | Provides typed, zero-dependency helpers for reading environment variables with defaults, required-or-fatal semantics, and common Go types (bool, int, duration, slice). |
 | [`errors`](../errors/) | Defines a typed Error value that carries an HTTP status code, a stable machine-readable error code, a human message, and an optional cause. |
+| [`fastmatch`](../fastmatch/) | Searches large documents, such as whole web pages, many times over without paying for a full read each time. |
 | [`fleetfetch`](../fleetfetch/) | The canonical caller-side client for go-infrastructure-fetch-cache.0exec.com — the fleet-wide HTTP fetch cache. |
 | [`graph`](../graph/) | Instruments fleet-wide service-to-service calls and emits them to go-fleet-graph. |
 | [`header`](../header/) | Defines canonical HTTP header name constants used across the fleet. |
