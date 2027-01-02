@@ -2,7 +2,7 @@
 
 # Package index
 
-84 importable packages, built from each package's doc comment. The import path is `github.com/baditaflorin/go-common/<package>`. To change a summary, edit that package's doc comment and regenerate; CI fails if this file is stale.
+85 importable packages, built from each package's doc comment. The import path is `github.com/baditaflorin/go-common/<package>`. To change a summary, edit that package's doc comment and regenerate; CI fails if this file is stale.
 
 | Package | Summary |
 | --- | --- |
@@ -44,6 +44,7 @@
 | [`header`](../header/) | Defines canonical HTTP header name constants used across the fleet. |
 | [`jsbundle`](../jsbundle/) | Recovers JavaScript source maps from minified bundles. |
 | [`ledger`](../ledger/) | The canonical client for the fleet's token ledger (baditaflorin/go-fleet-token-ledger, ADR-0033). |
+| [`legalform`](../legalform/) | The fleet's one table of company legal forms ("Ltd", "GmbH", "s.r.o.", "d.o.o."), the words that tell a company's name from a person's. |
 | [`loadshed`](../loadshed/) | Provides a non-blocking concurrency gate ("load shedder") for bounding the number of in-flight calls a service makes to a slow, saturatable shared upstream. |
 | [`logx`](../logx/) | The fleet's structured logger: slog JSON on stdout, with the service, version and node on every line, the trace id when the call is inside a traced request, and credentials redacted before they are… |
 | [`meshclient`](../meshclient/) | The HTTP client for calls to sibling fleet services on the private mesh: a base URL, a timeout, a bounded and strictly decoded JSON body, and one explicit answer to the question every such call has… |

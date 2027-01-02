@@ -41,6 +41,7 @@ internal/strictjson 73
 internal/tracehttp 98
 jsbundle 87
 ledger 81
+legalform 96
 loadshed 95
 logx 94
 meshclient 82

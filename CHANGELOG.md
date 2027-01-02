@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.146.3] - 2027-01-02
+
+### Added
+
+- `legalform`: the fleet's one table of company legal forms. `Has(name)` says whether a name carries one, `Strip(name)` returns the name without the forms it ends in, `Lookup` and `Forms` give each form's countries, whether the word is also found in persons' names, and where it names a sole trader.
+  - Why: every service kept a list of its own and they had drifted. On made-up names, one read "d.d." as a company and the next did not, and a person-name check accepted names ending "Kft" or "Srl" as people.
+  - `Has` gives the answers of DomainScope's legal-form screen, which the table started from. Nothing uses the package until a service imports it. `golang.org/x/text` becomes a direct requirement (it was already indirect).
+  - summary: New package with the company legal forms. Opt-in.
+
 ## [0.146.2] - 2026-12-29
 
 ### Changed
