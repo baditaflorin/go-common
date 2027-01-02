@@ -31,6 +31,7 @@ response
 validate
 nullify
 wordbound
+legalform golang.org/x/text # accent folding (NFD) of the names it reads
 fastmatch
 version
 workpool

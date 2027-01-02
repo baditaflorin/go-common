@@ -2,7 +2,7 @@
 
 # Third-party dependencies per package
 
-76 importable packages, 44 of them with no third-party module at all, and 45 under a budget. Generated from `go list -deps`; CI fails if this file is stale.
+77 importable packages, 44 of them with no third-party module at all, and 46 under a budget. Generated from `go list -deps`; CI fails if this file is stale.
 
 go-common is one Go module, but a service only builds, and only lists in its own `go.mod` and `go.sum`, the
 third-party modules that the packages it imports reach. This page measures that for every package, so that
@@ -60,6 +60,7 @@ Heaviest first, then by name.
 | [`middleware`](../middleware/) | 2 | yes | `(itself)` | `golang.org/x/sync`, `golang.org/x/time` |
 | [`pagebatch`](../pagebatch/) | 2 | - | `(itself)` | `golang.org/x/net`, `golang.org/x/text` |
 | [`snapshotparse`](../snapshotparse/) | 2 | - | `(itself)` | `golang.org/x/net`, `golang.org/x/text` |
+| [`legalform`](../legalform/) | 1 | yes | `(itself)` | `golang.org/x/text` |
 | [`qrterm`](../qrterm/) | 1 | - | `(itself)` | `github.com/skip2/go-qrcode` |
 | [`ratecoord`](../ratecoord/) | 1 | - | `(itself)` | `golang.org/x/time` |
 | [`agent`](../agent/) | 0 | yes | - | - |
@@ -121,6 +122,7 @@ modules from these, so this is where a dependency enters the module.
 | `egressproxy` | `github.com/prometheus/client_golang` |
 | `graph` | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/trace` |
 | `internal/tracehttp` | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/trace` |
+| `legalform` | `golang.org/x/text` |
 | `logx` | `go.opentelemetry.io/otel/trace` |
 | `middleware` | `golang.org/x/sync`, `golang.org/x/time` |
 | `obs` | `github.com/prometheus/client_golang` |
@@ -146,7 +148,7 @@ release that touches all of them.
 | --- | --- | --- |
 | 19 | `github.com/cespare/xxhash/v2`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/trace` | `capturestore`, `capturestore/readthrough`, `chromeguard`, `client`, `dbx`, `egressproxy`, `fleetfetch`, `graph`, `jsbundle`, `logx`, `meshclient`, `obs`, `pentest`, `promx`, `proxysupplier`, `safehttp`, `selftest`, `server`, `telemetry` |
 | 16 | `github.com/go-logr/logr`, `github.com/go-logr/stdr`, `go.opentelemetry.io/auto/sdk`, `go.opentelemetry.io/otel/log`, `go.opentelemetry.io/otel/metric` | `capturestore`, `capturestore/readthrough`, `chromeguard`, `client`, `dbx`, `egressproxy`, `fleetfetch`, `jsbundle`, `meshclient`, `obs`, `pentest`, `promx`, `safehttp`, `selftest`, `server`, `telemetry` |
-| 11 | `golang.org/x/text` | `capturestore`, `capturestore/readthrough`, `credentiallease`, `dbx`, `deploymentlease`, `pagebatch`, `server`, `snapshotparse`, `spiffe`, `spiffeauth`, `telemetry` |
+| 12 | `golang.org/x/text` | `capturestore`, `capturestore/readthrough`, `credentiallease`, `dbx`, `deploymentlease`, `legalform`, `pagebatch`, `server`, `snapshotparse`, `spiffe`, `spiffeauth`, `telemetry` |
 | 11 | `golang.org/x/time` | `chromeguard`, `client`, `egressproxy`, `ledger`, `middleware`, `obs`, `promx`, `proxysupplier`, `ratecoord`, `server`, `spiffeauth` |
 | 10 | `golang.org/x/net` | `capturestore`, `capturestore/readthrough`, `credentiallease`, `deploymentlease`, `pagebatch`, `server`, `snapshotparse`, `spiffe`, `spiffeauth`, `telemetry` |
 | 10 | `golang.org/x/sync` | `chromeguard`, `client`, `dbx`, `egressproxy`, `ledger`, `middleware`, `obs`, `promx`, `server`, `spiffeauth` |
